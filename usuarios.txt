@@ -12,3 +12,5 @@ Miguel Gutierrez:123456:jugador
 jugador2:vidrio-7575:jugador
 jugador3:metal-2816:jugador
 jugador4:metal-6529:jugador
+Dr Mongana Kobikisa:123456:jugador
+Liam:123456:jugador
