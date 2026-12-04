@@ -22,7 +22,9 @@
     ranking: '<path d="M8 21h8M12 16v5M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4.5v1A3 3 0 0 0 7 10M17 6h2.5v1A3 3 0 0 1 17 10"/>',
     'mano-negra': '<path d="M8 12V5.5a1.5 1.5 0 0 1 3 0V11M11 10.5V4a1.5 1.5 0 0 1 3 0v6.5M14 10.5V5.5a1.5 1.5 0 0 1 3 0V12M17 9.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-7 7h-1a6 6 0 0 1-5-2.7L4 14.6a1.5 1.5 0 0 1 2.4-1.8L8 14.5"/>',
     x: '<path d="M6 6l12 12M18 6L6 18"/>',
-    salir: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4"/>'
+    salir: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4"/>',
+    ojo: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    ojoNo: '<path d="M3 3l18 18M10.6 5.1A10.6 10.6 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2M6.6 6.6C3.9 8.4 2 12 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/>'
   };
   const icon = k => '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + IC[k] + '</svg>';
   const LOGK = { C: 'Compra', V: 'Venta', A: 'Ajuste de la Mano Negra', X: 'Apertura de cuenta', R: 'Reinicio' };
@@ -653,7 +655,7 @@
   function viewLogin() {
     return '<div class="gate"><h1 class="h1">Entrá a la bolsa</h1><p>Usá el usuario y la contraseña que te pasó la Mano Negra.</p>' +
       '<form id="f-login" class="panel" style="text-align:left" autocomplete="on"><label class="f" for="lg-u">Usuario</label><input type="text" id="lg-u" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="32" required>' +
-      '<label class="f" for="lg-p">Contraseña</label><input type="password" id="lg-p" name="password" autocomplete="current-password" maxlength="64" required>' +
+      '<label class="f" for="lg-p">Contraseña</label><div class="pw"><input type="password" id="lg-p" name="password" autocomplete="current-password" maxlength="64" required><button type="button" class="pw-eye" data-act="pw-toggle" aria-controls="lg-p" aria-pressed="false" aria-label="Mostrar contraseña" title="Mostrar contraseña">' + icon('ojo') + '</button></div>' +
       '<div class="btns"><button class="btn red" type="submit"' + (S.busy ? ' disabled' : '') + '>Entrar</button></div>' + (S.loginErr ? '<p class="err" role="alert">' + esc(S.loginErr) + '</p>' : '') + '</form></div>';
   }
 
@@ -992,18 +994,22 @@
   }
 
   /* ================= usuarios y sesión ================= */
+  /* Nombre para comparar: sin espacios de más, sin mayúsculas ni tildes. */
+  const normName = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  /* Id para la base (accounts/<id>): "Miguel Gutiérrez" -> "miguel-gutierrez". */
+  const slugName = v => normName(v).replace(/[^a-z0-9._-]+/g, '-').replace(/-+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 40);
   function parseUsers(txt) {
     const out = [], seen = new Set();
-    for (const raw of String(txt).split(/\r?\n/)) {
+    for (const raw of String(txt).replace(/^\uFEFF/, '').split(/\r?\n/)) {
       const line = raw.trim();
       if (!line || line[0] === '#') continue;
       const p = line.split(':');
       if (p.length < 2) continue;
-      const name = p[0].trim(), id = name.toLowerCase(), pass = p[1].trim(), r = (p[2] || '').trim().toLowerCase();
-      if (!/^[a-z0-9][a-z0-9._-]{0,31}$/.test(id) || !pass || seen.has(id)) continue;
+      const name = p[0].replace(/\s+/g, ' ').trim().slice(0, 40), id = slugName(name), key = normName(name), pass = p[1].trim(), r = normName(p[2] || '');
+      if (!id || !pass || seen.has(id) || /^__.*__$/.test(id)) continue;
       seen.add(id);
       const role = ['mano', 'mano negra', 'mano-negra', 'manonegra', 'admin'].includes(r) ? 'mano' : 'jugador';
-      out.push({ id, name, pass, role });
+      out.push({ id, key, name, pass, role });
     }
     return out;
   }
@@ -1030,7 +1036,8 @@
   async function login(name, pass) {
     S.loginErr = '';
     try { S.users = await loadUsers(); } catch (e) { }
-    const u = S.users.find(x => x.id === String(name || '').trim().toLowerCase());
+    const k = normName(name);
+    const u = S.users.find(x => x.key === k) || S.users.find(x => x.id === k || x.id === slugName(name));
     if (!u || u.pass !== String(pass || '').trim()) { S.loginErr = 'Usuario o contraseña incorrectos.'; return; }
     try { localStorage.setItem('ncx-session', JSON.stringify({ u: u.id, k: await sig(u) })); } catch (e) { }
     await startSession(u);
@@ -1048,6 +1055,17 @@
     if (b.tagName === 'BUTTON' && b.type !== 'submit') ev.preventDefault();
     try {
       switch (act) {
+        case 'pw-toggle': {
+          const inp = $('#lg-p'); if (!inp) break;
+          const show = inp.type === 'password';
+          inp.type = show ? 'text' : 'password';
+          b.setAttribute('aria-pressed', String(show));
+          b.setAttribute('aria-label', show ? 'Ocultar contraseña' : 'Mostrar contraseña');
+          b.title = show ? 'Ocultar contraseña' : 'Mostrar contraseña';
+          b.innerHTML = icon(show ? 'ojoNo' : 'ojo');
+          inp.focus(); const n = inp.value.length; try { inp.setSelectionRange(n, n); } catch (e) { }
+          break;
+        }
         case 'sheet': S.sheet = id; S.tf = { side: 'C', q: 1, err: '' }; renderSheet(); mountCharts(); setTimeout(() => { const x = $('#sheet .x'); if (x) x.focus(); }, 0); break;
         case 'sheet-close': S.sheet = null; renderSheet(); break;
         case 'tf-side': S.tf.side = id; S.tf.err = ''; renderSheet(); mountCharts(); break;

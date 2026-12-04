@@ -1,7 +1,8 @@
 # Usuarios de la Bolsa de Night City
 # Formato: usuario:contraseña:rol    (rol = mano o jugador; si falta, es jugador)
 # - Una línea por persona. Las líneas que empiezan con # se ignoran.
-# - El usuario va sin espacios: letras, números, punto, guion o guion bajo (hasta 32).
+# - El usuario puede llevar espacios y tildes (hasta 40 caracteres). Al entrar no importan
+#   mayúsculas, tildes ni espacios de más: "Miguel Gutierrez" también entra como "miguel gutiérrez".
 # - La contraseña no puede llevar dos puntos (:).
 # - OJO: este archivo es público en GitHub. No uses contraseñas que uses en otro lado.
 # - Si cambiás la contraseña o el rol de alguien, su sesión se cierra y tiene que volver a entrar.

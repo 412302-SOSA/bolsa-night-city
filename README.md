@@ -14,7 +14,7 @@ chispa:neon-4821:jugador
 ```
 
 - Para sumar, sacar o cambiar a alguien, editá el archivo en GitHub (lápiz → *Commit changes*). En uno o dos minutos ya vale.
-- El usuario va sin espacios (letras, números, `.`, `-`, `_`, hasta 32) y no distingue mayúsculas. La contraseña no puede llevar `:`.
+- El usuario puede llevar espacios y tildes (hasta 40 caracteres); al entrar no importan mayúsculas, tildes ni espacios de más. La contraseña no puede llevar `:`.
 - Si cambiás la contraseña o el rol de alguien, su sesión se cierra y tiene que volver a entrar.
 - **El archivo es público**, como todo el repo. No uses contraseñas que uses en otro lado.
 

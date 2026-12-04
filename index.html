@@ -44,6 +44,12 @@ img{max-width:100%}
 button.chip{border:0;cursor:pointer;color:inherit}
 .chip.out .ic{width:17px;height:17px}
 .gate .err{color:var(--down)}
+.pw{position:relative}
+.pw input{padding-right:52px}
+.pw-eye{position:absolute;right:2px;top:50%;transform:translateY(-50%);width:44px;height:40px;display:grid;place-items:center;border:0;background:transparent;color:var(--mute);cursor:pointer;border-radius:4px}
+.pw-eye:hover{color:var(--ink)}
+.pw-eye:focus-visible{outline:2px solid var(--focus,#0a6c8a);outline-offset:1px}
+.pw-eye .ic{width:22px;height:22px}
 @media(max-width:720px){.chip.out .lbl{display:none}.chip.out{padding:5px 8px}}
 button.chip:hover{background:rgba(0,0,0,.35)}
 .tape{background:#140708;color:#f5ecea;overflow:hidden;white-space:nowrap;border-bottom:1px solid #000;font:600 14px/1 var(--cond)}
