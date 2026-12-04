@@ -1,5 +1,5 @@
 /* Bolsa de Night City · noticiero «Bolsa al Rojo Vivo» (N54)
-   Plantillas por nivel de tirada, ciclo de Wyckoff, sector y corpo.
+   Plantillas por banda de mercado, ciclo de Wyckoff, sector y corpo (cuatro bolsas).
    [a|b|c] elige una opción al azar; {clave} se reemplaza con datos de la semana.
    {Clave} con mayúscula inicial capitaliza el valor. */
 (function (G) {
@@ -47,27 +47,27 @@
         ['Pánico en Tokio: el {idx} se hunde {pct}', 'Un ataque con drones contra un convoy de la facción Kiji en la autopista de Kobe dejó doce muertos y la sospecha de una guerra abierta entre facciones. Los fondos japoneses vendieron todo lo que llevara el logo rojo. {Bot} fue la que más sangró ({botPct}).'],
         ['Rumores sobre la salud de Saburo: el {idx} pierde {pct}', 'Un screamsheet publicó que el viejo Saburo Arasaka no se presentó a su chequeo médico semanal. La corpo lo desmiente, pero nadie quiere quedarse con papeles de un imperio sin heredero claro. El índice cerró en {nivel}.'],
         ['Netwatch congela servidores de Arasaka: derrumbe del {idx}', 'Netwatch allanó tres nodos de datos ligados a Arasaka por sospechas de trabajar con una versión nueva del Asesino de Almas. Con la red de inteligencia ciega, los inversores huyeron y {bot} encabezó la caída ({botPct}).'],
-        ['Sabotaje en Yokohama: el {idx} se desploma {pct}', 'Una bomba sucia paralizó el puerto de Yokohama y, con él, media logística de la bolsa. {Gob} declaró la emergencia y las aseguradoras ya hablan de «acto de guerra corporativa».'],
+        ['Sabotaje en Yokohama: el {idx} se desploma {pct}', 'Una bomba sucia paralizó el puerto de Yokohama y, con él, media logística de Arasaka. {Gob} declaró la emergencia y las aseguradoras ya hablan de «acto de guerra corporativa».'],
         ['Tokio corta el crédito: el {idx} cae {pct}', '{Gob}, socio histórico de Arasaka, suspendió las garantías de deuda tras una auditoría escandalosa. Sin el paraguas estatal, el mercado se vino abajo: {bot} perdió {botPct}.']
       ],
       bear: [
         ['La guerra de facciones pesa: el {idx} retrocede {pct}', 'La pelea por la sucesión entre Kiji, Taka y Hato volvió a escalar con despidos cruzados en Tokio y un vicepresidente «desaparecido». Los fondos prefieren mirar desde afuera.'],
         ['Danger Girl expone otra red de Arasaka: el {idx} baja {pct}', 'Michiko Sanderson apareció sonriendo en N54 después de desarmar una red de Arasaka que operaba como empresa de limpieza en {barrio}. El daño de imagen le pegó a todo el grupo.'],
-        ['SovOil encarece el crudo y el {idx} afloja {pct}', 'El Comité Central de SovOil subió sin aviso el precio del crudo para Asia. Las fábricas japonesas recortan turnos y el mercado lo siente.'],
+        ['SovOil encarece el crudo y el {idx} afloja {pct}', 'El Comité Central de SovOil subió sin aviso el precio del crudo para Asia. Las plantas de Arasaka recortan turnos y los márgenes se achican.'],
         ['Mala semana en Tokio: el {idx} cede {pct}', 'Contratos de seguridad cancelados en Singapur y Manila, rumores de recortes en la vieja guardia y un yen corporativo flojo. {Bot} fue la más castigada ({botPct}).'],
-        ['Suben las primas de seguro y el {idx} cae {pct}', 'Tras una seguidilla de ataques a convoyes en el Pacífico, las aseguradoras subieron las primas para toda carga corporativa. Los márgenes de la bolsa se achican.']
+        ['Suben las primas de seguro y el {idx} cae {pct}', 'Tras una seguidilla de ataques a convoyes en el Pacífico, las aseguradoras subieron las primas para toda la carga de Arasaka. El negocio de la seguridad se vuelve más caro de sostener.']
       ],
       lat: [
         ['Tokio en pausa: el {idx} se mueve {spct}', 'El mercado espera noticias sobre la salud de Saburo Arasaka y nadie quiere apostar fuerte. Volumen bajo, nervios altos.'],
         ['Rumores de cumbre entre Hanako y Kress: el {idx} sin rumbo ({spct})', 'Se habla de una reunión secreta para discutir la vuelta legal de Arasaka a los Nuevos Estados Unidos. Hasta que haya foto, los inversores miran desde la tribuna.'],
         ['Semana chata en la Bolsa Arasaka ({spct})', 'Ni buenas ni malas: balances mixtos, un par de contratos menores y mucho ruido en los screamsheets. {Top} fue la mejor ({topPct}); {bot}, la peor ({botPct}).'],
-        ['El {idx} cierra en {nivel} tras una semana de dientes apretados', 'Las facciones de Arasaka se miden en silencio, SovOil y Zhirafa negocian contratos que nadie confirma y el mercado no se decide ({spct}).']
+        ['El {idx} cierra en {nivel} tras una semana de dientes apretados', 'Las tres facciones se miden en silencio, nadie firma nada importante y el mercado no se decide ({spct}).']
       ],
       bull: [
         ['Arasaka cierra contratos en el Pacífico: el {idx} sube {pct}', 'La facción Kiji firmó acuerdos de seguridad portuaria con tres puertos del Pacífico. Las tropas de Arasaka vuelven a cobrar, aunque sea con uniforme prestado.'],
-        ['Zhirafa vende drones a medio Asia y el {idx} avanza {pct}', 'Varios gobiernos del sudeste asiático encargaron flotas de drones Savanna para sus policías. Los inversores leen más orden y más negocio para toda la bolsa.'],
+        ['Taka vende inteligencia en el Sudeste Asiático: el {idx} avanza {pct}', 'La facción Taka cerró contratos de contrainteligencia con tres gobiernos de la región. Los fondos leen caja fresca para todo el grupo.'],
         ['Acuerdo comercial Japón–Confederación del Pacífico: el {idx} gana {pct}', 'La firma abre rutas de carga entre Tokio y la costa oeste. {Top} lideró las subas con {topPct}.'],
-        ['Biotechnica renueva licencias del CHOOH2: el {idx} sube {pct}', 'Loggagia extendió las licencias de producción a cambio de regalías más altas. Más ingresos para la bolsa y un poco de paz en el mercado de combustibles.'],
+        ['Hato consigue la paz sindical en Osaka: el {idx} sube {pct}', 'La facción Hato cerró un acuerdo con los sindicatos de las plantas de Osaka y Kobe. Menos paros, más producción y un mercado que respira.'],
         ['Tregua en la familia: el {idx} respira y sube {pct}', 'Saburo sentó a sus herederos a cenar en Tokio y, por ahora, nadie terminó envenenado. El mercado lo celebra.']
       ],
       euf: [
@@ -75,55 +75,130 @@
         ['Arasaka vuelve a Europa por la puerta de atrás: el {idx} sube {pct}', 'El Teatro Europeo aprobó contratos de seguridad con subcontratistas «sin vínculos» con Arasaka. Todos saben quién está detrás, y a nadie le importa.'],
         ['Tokio pone la billetera: el {idx} se dispara {pct}', '{Gob} lanzó un programa de compras para sostener a sus campeones corporativos. Con la plata del Estado en el mercado, nadie quiere quedarse afuera.'],
         ['Paz a la vista con Washington: el {idx} explota {pct}', 'Filtraciones desde Washington hablan de un acuerdo que permitiría a Arasaka volver a operar legalmente en suelo estadounidense. Los papeles del grupo se fueron a las nubes.'],
-        ['Contrato récord con la Confederación del Pacífico: el {idx} trepa {pct}', 'La Confederación encargó seguridad, drones y bioingeniería para reconstruir sus puertos. Es el paquete más grande de la posguerra y la bolsa entera lo festeja.']
+        ['Contrato récord con la Confederación del Pacífico: el {idx} trepa {pct}', 'La Confederación encargó seguridad, inteligencia y logística para reconstruir sus puertos. Es el paquete más grande de la posguerra y las tres facciones lo festejan.']
       ]
     },
     MIL: {
       crash: [
         ['Kress audita a Militech: el {idx} se desploma {pct}', 'La Administración Kress ordenó una auditoría completa de los contratos de defensa tras descubrirse armas de Militech en manos de los dos bandos de una guerra en Sudamérica. Lundee prometió «colaborar», con los dientes apretados.'],
-        ['Ataque cerca de la Base de NorCal: el {idx} cae {pct}', 'Un comando sin identificar voló un depósito de munición cerca de la Base militar de NorCal. Washington habla de terrorismo; el mercado, de pérdidas. {Bot} encabezó la caída con {botPct}.'],
-        ['Los Estados Libres cierran la frontera comercial: el {idx} pierde {pct}', 'Texas y otros Estados Libres impusieron aranceles de emergencia a los productos de los Nuevos Estados Unidos. Petrochem quedó atrapada en el medio y el resto de la bolsa cayó detrás.'],
-        ['Recorte del presupuesto militar: derrumbe del {idx}', 'El Congreso de los Nuevos Estados Unidos recortó defensa para financiar la reconstrucción. Militech y todos sus proveedores se hundieron; {bot} perdió {botPct}.'],
-        ['Corrida bancaria en Washington: el {idx} se hunde {pct}', 'Un banco federal de reconstrucción congeló los retiros tras un fraude de miles de millones. El pánico se contagió a toda la Bolsa Militech.']
+        ['Ataque cerca de la Base de NorCal: el {idx} cae {pct}', 'Un comando sin identificar voló un depósito de munición de Militech cerca de la Base militar de NorCal. Washington habla de terrorismo; los accionistas, de pérdidas.'],
+        ['Recorte del presupuesto militar: derrumbe del {idx}', 'El Congreso de los Nuevos Estados Unidos recortó defensa para financiar la reconstrucción. Militech pierde contratos por miles de millones y el mercado se lo cobra en una sola semana.'],
+        ['Motín en una base de Militech: el {idx} se hunde {pct}', 'Un batallón de mercenarios de Militech se amotinó en el desierto de Nevada por sueldos atrasados. Hubo muertos y videos en todas las redes, y la imagen de «la fuerza confiable de la Unión» quedó por el piso.'],
+        ['Se filtran planos de armamento: el {idx} se desploma {pct}', 'Un netrunner publicó en la Red los planos de la nueva línea de fusiles inteligentes de Militech. Cualquier taller de la zona de combate ya los está copiando, y los contratos de exclusividad valen la mitad.']
+      ],
+      bear: [
+        ['Lundee bajo la lupa del Congreso: el {idx} retrocede {pct}', 'Una comisión del Congreso citó a Donald Lundee por sobreprecios en la reconstrucción. No hay cargos todavía, pero el mercado no espera a la sentencia.'],
+        ['Washington sube las tasas y el {idx} cae {pct}', 'La Reserva Federal reconstituida subió las tasas para frenar la inflación de la reconstrucción. Crédito más caro para la industria de defensa y contratos que se postergan.'],
+        ['Militech pierde una licitación en el Golfo: el {idx} baja {pct}', 'Un emirato eligió a una empresa de seguridad europea para custodiar sus puertos. Es el tercer contrato que Militech pierde este trimestre fuera de la Unión.'],
+        ['Escándalo de sobornos en el Congreso: el {idx} pierde {pct}', 'Un screamsheet publicó la lista de senadores que cobran de Militech. Kress prometió «limpiar la casa» y el mercado se puso nervioso.'],
+        ['Emboscada a un convoy de Militech: el {idx} cede {pct}', 'Una pandilla de {banda} emboscó un convoy de munición en la autopista. No se perdió mucho, pero las aseguradoras subieron las primas y los márgenes se achican.']
+      ],
+      lat: [
+        ['Washington espera el discurso de Kress: el {idx} se mueve {spct}', 'La presidenta habla el viernes sobre el presupuesto de defensa. Hasta entonces, nadie arriesga.'],
+        ['Semana sin rumbo para Militech ({spct})', 'Contratos chicos, un par de demostraciones de armas y mucho ruido en los screamsheets. El papel se movió de costado.'],
+        ['El {idx} cierra en {nivel}, casi sin cambios', 'Los corredores de Washington pasaron la semana mirando pantallas y tomando café sintético. «La calma antes de algo», dicen los veteranos.'],
+        ['Tablas en Washington: el {idx} {spct}', 'Militech compra una armería en Arizona, vende una flota de AV viejos y el mercado bosteza.']
+      ],
+      bull: [
+        ['Nuevo paquete de defensa: el {idx} sube {pct}', 'El Congreso aprobó fondos para patrullar las autopistas de la reunificación. Militech se queda con la parte grande.'],
+        ['Militech gana la seguridad de la reconstrucción de Night City: el {idx} sube {pct}', 'El Consejo Municipal contrató a Militech para custodiar las obras del centro. La competencia japonesa, afuera.'],
+        ['Pedido de drones para la frontera: el {idx} avanza {pct}', 'La Unión encargó a Militech una flota de drones de vigilancia para la frontera con los Estados Libres. Contrato a diez años, pago garantizado.'],
+        ['Militech arma a la Confederación del Pacífico: el {idx} gana {pct}', 'La Confederación eligió el armamento de Militech para su guardia costera. Lundee lo vendió como «una victoria sobre Tokio».']
+      ],
+      euf: [
+        ['¡Washington en llamas, de las buenas! El {idx} vuela {pct}', 'Pedidos récord de armamento por la tensión con Arasaka en el Pacífico. Lundee apareció en N54 con un habano y una sonrisa.'],
+        ['Militech custodiará la costa oeste: el {idx} sube {pct}', 'Las fuerzas de Militech protegerán las rutas comerciales de la Confederación del Pacífico durante cinco años. El papel se fue para arriba.'],
+        ['La Unión duplica el gasto militar: el {idx} explota {pct}', 'Kress firmó el mayor presupuesto de defensa desde la Cuarta Guerra Corporativa. Todo el mundo sabe quién se lleva los contratos.'],
+        ['Militech compra a su competencia: el {idx} trepa {pct}', 'Militech absorbió a un fabricante texano de armas inteligentes. Con el monopolio a la vista, los fondos compraron sin preguntar.']
+      ]
+    },
+    AME: {
+      crash: [
+        ['Los Estados Libres cierran la frontera comercial: el {idx} pierde {pct}', 'Texas y otros Estados Libres impusieron aranceles de emergencia a los productos de los Nuevos Estados Unidos. Petrochem y Rocklin quedaron atrapadas en el medio y el resto del mercado cayó detrás.'],
+        ['Corrida bancaria en Washington: el {idx} se hunde {pct}', 'Un banco federal de reconstrucción congeló los retiros tras un fraude de miles de millones. El pánico se contagió a todo el Mercado Americano: {bot} perdió {botPct}.'],
+        ['Plaga en el trigo modificado: el {idx} se desploma {pct}', 'Un hongo mutante arrasó los campos del Medio Oeste. Sin trigo no hay CHOOH2 ni pienso, y la cadena entera se vino abajo. {Bot} encabezó la caída ({botPct}).'],
+        ['Apagón de la Red en la costa oeste: el {idx} cae {pct}', 'Un ataque a los nodos de Ziggurat dejó a media costa oeste sin datos durante dos días. Sin red no hay ventas, ni pagos, ni bolsa.'],
+        ['Ataque nómada a una refinería: derrumbe del {idx}', 'Una familia nómada voló una refinería de Petrochem en represalia por un derrame. El incendio todavía se ve desde la autopista y {bot} perdió {botPct}.']
       ],
       bear: [
         ['Petrochem y Continental Brands vuelven a los tribunales: el {idx} baja {pct}', 'Youngblood presentó otra demanda por «el robo del siglo». Los abogados cobran, los accionistas pierden.'],
         ['Paro de camioneros nómadas: el {idx} retrocede {pct}', 'Las familias nómadas que mueven la carga entre ciudades pararon por los ataques en las autopistas. Sin camiones no hay entregas, y sin entregas no hay ganancias.'],
-        ['Washington sube las tasas y el {idx} cae {pct}', 'La Reserva Federal reconstituida subió las tasas para frenar la inflación de la reconstrucción. Crédito más caro, corpos más flacas.'],
-        ['Semana áspera en Washington: el {idx} cede {pct}', 'Investigaciones del Congreso, un par de balances flojos y rumores de recortes. {Bot} fue la más castigada ({botPct}).'],
-        ['Escándalo de sobornos en el Congreso: el {idx} pierde {pct}', 'Un screamsheet publicó la lista de senadores que cobran de corpos de la bolsa. Kress prometió «limpiar la casa» y el mercado se puso nervioso.']
+        ['Semana áspera en Night City: el {idx} cede {pct}', 'Investigaciones del Congreso, un par de balances flojos y rumores de despidos. {Bot} fue la más castigada ({botPct}).'],
+        ['Sube el CHOOH2 y el {idx} pierde {pct}', 'Petrochem subió el precio del combustible y todo lo que se mueve en la Unión cuesta más. Las corpos que venden al consumo lo sienten primero.'],
+        ['El consumo se enfría: el {idx} baja {pct}', 'Las ventas de las tiendas Oasis cayeron por tercer mes seguido y la clase media aprieta el cinturón. {Bot} fue la que peor lo pasó ({botPct}).']
       ],
       lat: [
-        ['Washington espera el discurso de Kress: el {idx} se mueve {spct}', 'La presidenta habla el viernes sobre la reunificación y el presupuesto. Hasta entonces, nadie arriesga.'],
-        ['Semana sin rumbo en la Bolsa Militech ({spct})', 'Datos de empleo mixtos, contratos chicos y mucho ruido. {Top} fue la mejor ({topPct}); {bot}, la peor ({botPct}).'],
-        ['El {idx} cierra en {nivel}, casi sin cambios', 'Los corredores de Washington pasaron la semana mirando pantallas y tomando café sintético. «La calma antes de algo», dicen los veteranos.'],
-        ['Tablas en Washington: el {idx} {spct}', 'Militech compra, Petrochem vende, Continental Brands promete y el mercado bosteza.']
+        ['Semana sin rumbo en el Mercado Americano ({spct})', 'Datos de empleo mixtos, contratos chicos y mucho ruido. {Top} fue la mejor ({topPct}); {bot}, la peor ({botPct}).'],
+        ['Tablas en Night City: el {idx} {spct}', 'Petrochem compra, Continental Brands promete, Network 54 grita y el mercado bosteza.'],
+        ['El {idx} cierra en {nivel} esperando los balances', 'Biotechnica y Rocklin presentan resultados la semana que viene. Hasta entonces, los fondos miran desde la tribuna ({spct}).'],
+        ['Ruido político y poco volumen: el {idx} {spct}', 'Debates en el Congreso, rumores sobre Texas y una tormenta ácida en el Medio Oeste. Mucho titular y poca plata en movimiento.']
       ],
       bull: [
-        ['Nuevo paquete de defensa: el {idx} sube {pct}', 'El Congreso aprobó fondos para patrullar las autopistas de la reunificación. Militech y sus proveedores celebran.'],
         ['Otro territorio vuelve a la Unión: el {idx} gana {pct}', 'La reincorporación de un territorio más a los Nuevos Estados Unidos abre mercados, contratos y rutas. {Top} lideró las subas con {topPct}.'],
         ['Cosecha récord de trigo modificado: el {idx} avanza {pct}', 'El T. megasuavis rindió como nunca en el Medio Oeste. Más CHOOH2, más pienso, más margen.'],
-        ['Militech gana la seguridad de la reconstrucción de Night City: el {idx} sube {pct}', 'El Consejo Municipal contrató a Militech para custodiar las obras del centro. La competencia japonesa, afuera.'],
-        ['Consumo firme en los Nuevos Estados Unidos: el {idx} sube {pct}', 'Las ventas de las tiendas Oasis, el cromo de Rocklin y las tarjetas de Trauma Team muestran una clase media que, contra todo pronóstico, sigue gastando.']
+        ['Consumo firme en los Nuevos Estados Unidos: el {idx} sube {pct}', 'Las ventas de las tiendas Oasis, el cromo de Rocklin y las tarjetas de Trauma Team muestran una clase media que, contra todo pronóstico, sigue gastando.'],
+        ['Ziggurat conecta otra ciudad: el {idx} sube {pct}', 'Una CitiNet más entra en servicio y los datos vuelven a circular. Publicidad, pagos y apuestas: todo se mueve más rápido. {Top} lideró con {topPct}.'],
+        ['Rating récord en N54: el {idx} avanza {pct}', 'La final de un reality de ciberpsicosis rompió todas las mediciones. Los anunciantes pagan lo que sea y el mercado lo festeja.']
       ],
       euf: [
-        ['¡Washington en llamas, de las buenas! El {idx} vuela {pct}', 'Pedidos récord de armamento por la tensión con Arasaka en el Pacífico. Lundee apareció en N54 con un habano y una sonrisa. {Top} se disparó {topPct}.'],
         ['Kress anuncia la gran desregulación: el {idx} explota {pct}', 'La presidenta firmó un paquete que libera a las corpos nacionales de media docena de controles. Los abogados lloran, los accionistas brindan.'],
         ['Acercamiento con Texas: el {idx} trepa {pct}', 'Rumores firmes de un acuerdo entre Washington y el Estado Libre de Texas. Petrochem y Rocklin, las dos texanas, se llevaron la tapa.'],
-        ['Militech custodiará la costa oeste: el {idx} sube {pct}', 'Las fuerzas de Militech protegerán las rutas comerciales de la Confederación del Pacífico durante cinco años. La bolsa entera se fue para arriba.'],
-        ['Lluvia de eurodólares: el {idx} sube {pct} con los estímulos', 'Washington imprimió plata para reconstruir puentes, puertos y ciudades. Mucha de esa plata terminó, como siempre, en la bolsa.']
+        ['Lluvia de eurodólares: el {idx} sube {pct} con los estímulos', 'Washington imprimió plata para reconstruir puentes, puertos y ciudades. Mucha de esa plata terminó, como siempre, en la bolsa.'],
+        ['Biotechnica presenta un trigo que crece en el desierto: el {idx} vuela {pct}', 'Si el cultivo funciona, medio país vuelve a ser fértil. Los fondos compraron todo lo que tuviera que ver con comida, combustible o transporte. {Top} se disparó {topPct}.']
+      ]
+    },
+    EXT: {
+      crash: [
+        ['Sabotaje en un oleoducto siberiano: el {idx} se hunde {pct}', 'Una explosión cortó el principal oleoducto de SovOil en Siberia. El Comité Central habla de «sabotaje extranjero» y el crudo para Asia se frenó en seco. {Bot} fue la que más sangró ({botPct}).'],
+        ['Purga en el Comité Central: el {idx} se desploma {pct}', 'Tres directores de SovOil desaparecieron después de una reunión a puertas cerradas en Moscú. Nadie sabe quién manda y los fondos extranjeros salieron corriendo.'],
+        ['Sanciones del Teatro Europeo: el {idx} cae {pct}', 'La Comunidad Económica Europea congeló los activos de las corpos rusas en sus bancos. Sin acceso a eurodólares, el mercado se vino abajo.'],
+        ['Drones Savanna fuera de control: derrumbe del {idx}', 'Una actualización defectuosa hizo que cientos de drones de Zhirafa ignoraran a sus operadores en el puerto de Vladivostok. Hubo heridos, videos y una ola de cancelaciones. {Bot} perdió {botPct}.'],
+        ['El crudo se desploma y arrastra al {idx}: cae {pct}', 'La caída del consumo en Asia hundió el precio del petróleo. Para un mercado que vive de SovOil, es la peor noticia posible.']
+      ],
+      bear: [
+        ['El rublo corporativo pierde terreno: el {idx} retrocede {pct}', 'Moscú imprimió de más para pagar sus guerras de frontera. Los inversores extranjeros cobran menos y venden.'],
+        ['{Gob} sube los impuestos a la exportación: el {idx} baja {pct}', 'Moscú necesita caja y se la saca a las corpos que venden afuera. {Bot} fue la más castigada ({botPct}).'],
+        ['Puerto de Vladivostok congelado: el {idx} cede {pct}', 'Una ola de frío dejó el puerto inoperable dos semanas. Zhirafa no puede despachar drones y SovOil acumula barriles.'],
+        ['Corrupción en las licitaciones de Moscú: el {idx} pierde {pct}', 'Un screamsheet europeo publicó cómo se reparten los contratos estatales rusos. Nada nuevo, pero los fondos extranjeros se ponen nerviosos.'],
+        ['Tensión con Japón en el Pacífico: el {idx} afloja {pct}', 'Barcos de Arasaka y de la flota rusa se cruzaron demasiado cerca en el mar de Japón. Nadie disparó, pero las primas de seguro de la carga se dispararon.']
+      ],
+      lat: [
+        ['Moscú negocia, el {idx} espera ({spct})', 'SovOil discute precios con la Confederación del Pacífico y nadie quiere mover fichas hasta ver los números finales.'],
+        ['Semana chata en el Mercado Extranjero ({spct})', 'Pocos negocios, mucho rumor y un frío que no deja trabajar. {Top} fue la mejor ({topPct}); {bot}, la peor ({botPct}).'],
+        ['El {idx} cierra en {nivel}, sin rumbo', 'Los corredores extranjeros miran a Washington y a Tokio antes de decidir qué hacer con lo suyo.'],
+        ['Rumores de reformas en el Kremlin: el {idx} {spct}', 'Se habla de abrir el mercado a capitales extranjeros. Nadie lo cree del todo y nadie quiere quedarse afuera si pasa.']
+      ],
+      bull: [
+        ['SovOil firma con Asia: el {idx} sube {pct}', 'El Comité Central cerró un contrato de suministro a diez años con tres países del Sudeste Asiático. Precio fijo y pago en eurodólares.'],
+        ['Zhirafa vende drones a medio Asia: el {idx} avanza {pct}', 'Varios gobiernos encargaron flotas de drones Savanna para sus policías. Los inversores leen más orden y más negocio. {Top} lideró con {topPct}.'],
+        ['Se abre la ruta del Ártico: el {idx} gana {pct}', 'El deshielo dejó libre todo el año la ruta marítima del norte. Menos días de viaje entre Europa y Asia, y Moscú cobra peaje.'],
+        ['Moscú baja los impuestos corporativos: el {idx} sube {pct}', '{Gob} quiere atraer capitales y recortó impuestos a las corpos exportadoras. Los fondos extranjeros vuelven de a poco.']
+      ],
+      euf: [
+        ['¡Fiebre del petróleo! El {idx} vuela {pct}', 'Un yacimiento nuevo en el Ártico promete crudo para medio siglo. SovOil lo anunció con fuegos artificiales sobre la Plaza Roja. {Top} se disparó {topPct}.'],
+        ['Europa levanta las sanciones: el {idx} explota {pct}', 'La Comunidad Económica Europea normalizó el comercio con las corpos rusas. Los capitales que se habían ido vuelven todos juntos.'],
+        ['Contrato del siglo con la Confederación del Pacífico: el {idx} trepa {pct}', 'Energía de SovOil y drones de Zhirafa para reconstruir los puertos del Pacífico. Es el paquete más grande que firmó Moscú desde la guerra.'],
+        ['El crudo se va a las nubes: el {idx} sube {pct}', 'Un ataque a refinerías del Golfo disparó el precio del petróleo. Una desgracia para el mundo y una fiesta para Moscú.']
       ]
     }
   };
   /* Tirada natural de 1 (pifia) o de 60 (crítico): titulares especiales */
   const CISNE = {
     ARA: [
-      ['CISNE NEGRO: el {idx} se derrumba {pct}', 'Una IA renegada saltó desde la antigua RED y tomó durante seis horas los sistemas de liquidación de la bolsa de Tokio. Cuando Netwatch logró cortarla, miles de órdenes ya se habían ejecutado solas. Nadie sabe qué buscaba. Nadie sabe si se fue.'],
+      ['CISNE NEGRO: el {idx} se derrumba {pct}', 'Una IA renegada saltó desde la antigua Red y tomó durante seis horas los sistemas de liquidación de la bolsa de Tokio. Cuando Netwatch logró cortarla, miles de órdenes ya se habían ejecutado solas. Nadie sabe qué buscaba. Nadie sabe si se fue.'],
       ['CISNE NEGRO: terremoto en Tokio y el {idx} pierde {pct}', 'Un sismo de magnitud 8 sacudió la bahía de Tokio y dañó la sede de Arasaka. Hay miles de evacuados y, por primera vez en décadas, se ven grietas literales en la torre.']
     ],
     MIL: [
-      ['CISNE NEGRO: el {idx} se derrumba {pct}', 'Un rostro corporativo de la bolsa fue asesinado en vivo durante una conferencia de prensa en Washington. Por la ley de rostros, la corpo quedó acéfala y legalmente expuesta. El pánico arrasó con todo.'],
-      ['CISNE NEGRO: apagón continental y el {idx} pierde {pct}', 'Un ataque coordinado a la red eléctrica dejó a media costa este a oscuras durante tres días. Sin luz no hay fábricas, ni bancos, ni bolsa.']
+      ['CISNE NEGRO: el {idx} se derrumba {pct}', 'El rostro corporativo de Militech fue asesinado en vivo durante una conferencia de prensa en Washington. Por la ley de rostros, la corpo quedó acéfala y legalmente expuesta. El pánico arrasó con todo.'],
+      ['CISNE NEGRO: desastre en Nevada y el {idx} pierde {pct}', 'Un arma experimental de Militech se activó sola durante una prueba en el desierto y arrasó un pueblo entero. Hay demandas, hay audiencias en el Congreso y hay pánico.']
+    ],
+    AME: [
+      ['CISNE NEGRO: apagón continental y el {idx} pierde {pct}', 'Un ataque coordinado a la red eléctrica dejó a media costa oeste a oscuras durante tres días. Sin luz no hay fábricas, ni bancos, ni bolsa.'],
+      ['CISNE NEGRO: el {idx} se derrumba {pct}', 'Una IA renegada tomó los servidores de Ziggurat y publicó los historiales médicos de medio Night City. Demandas, pánico y una ciudad entera cambiando de contraseña.']
+    ],
+    EXT: [
+      ['CISNE NEGRO: el {idx} se derrumba {pct}', 'Un golpe de palacio en el Kremlin dejó a Moscú sin gobierno durante cuatro días. Los tanques en la calle se vieron en todas las pantallas del mundo.'],
+      ['CISNE NEGRO: desastre en Siberia y el {idx} pierde {pct}', 'Un pozo de SovOil explotó y el incendio se ve desde el espacio. Hay muertos, una nube tóxica camino a China y nadie sabe cuánto va a costar.']
     ]
   };
   const CRITICO = {
@@ -132,8 +207,16 @@
       ['¡HISTÓRICO! Tokio celebra: el {idx} sube {pct}', 'Japón y la Confederación del Pacífico firmaron una alianza económica total. Los fondos de medio mundo compraron sin mirar el precio.']
     ],
     MIL: [
-      ['¡HISTÓRICO! El {idx} vuela {pct}', 'Kress anunció la reunificación con el Estado Libre de Texas. Petrochem, Rocklin y media bolsa celebraron en los pisos de operación con CHOOH2 del bueno.'],
+      ['¡HISTÓRICO! El {idx} vuela {pct}', 'Militech firmó un contrato exclusivo para equipar a todas las fuerzas armadas de la Unión durante veinte años. Lundee lo llamó «el contrato del siglo».'],
       ['¡HISTÓRICO! Washington celebra: el {idx} sube {pct}', 'El Congreso aprobó el mayor plan de reconstrucción de la historia. Contratos para todos, y Militech custodiando cada uno.']
+    ],
+    AME: [
+      ['¡HISTÓRICO! El {idx} vuela {pct}', 'Kress anunció la reunificación con el Estado Libre de Texas. Petrochem, Rocklin y medio mercado celebraron en los pisos de operación con CHOOH2 del bueno.'],
+      ['¡HISTÓRICO! Night City celebra: el {idx} sube {pct}', 'La Unión y los Estados Libres firmaron un tratado de libre comercio total. Por primera vez desde el Colapso, un camión puede cruzar el continente sin pagar diez peajes armados.']
+    ],
+    EXT: [
+      ['¡HISTÓRICO! El {idx} vuela {pct}', 'Moscú y Tokio firmaron un tratado de paz y comercio que nadie esperaba. Petróleo ruso por tecnología japonesa: el negocio del siglo.'],
+      ['¡HISTÓRICO! Moscú celebra: el {idx} sube {pct}', 'La Unión levantó el embargo sobre la tecnología rusa. Zhirafa podrá vender drones en Norteamérica por primera vez en veinte años.']
     ]
   };
 
@@ -460,7 +543,7 @@
   }
   const moodScore = b => ({ crash: -2, bear: -1, lat: 0, bull: 1, euf: 2 })[b] || 0;
   function moodKey(d) {
-    const m = moodScore(d.ex.ARA.b) + moodScore(d.ex.MIL.b);
+    const m = Math.round(NC.EX_IDS.reduce((a, id) => a + (d.ex[id] ? moodScore(d.ex[id].b) : 0), 0) / 2);
     return m <= -3 ? 'panico' : m <= -1 ? 'malo' : m === 0 ? 'mixto' : m <= 2 ? 'bueno' : 'euforia';
   }
 
@@ -503,12 +586,17 @@
     const mk = moodKey(d);
     const out = { mood: mk, intro: fill(pick(rng, INTRO[mk]), base, rng), items: [], street: [], hooks: [], outro: '', sponsor: '' };
 
-    /* 1. titulares de cada bolsa + lectura técnica */
-    for (const id of NC.EX_IDS) {
+    /* 1. titulares de cada bolsa + lectura técnica (La Vela comenta una o dos bolsas por semana) */
+    const ids = NC.EX_IDS.filter(id => d.ex[id] && E[id]);
+    const ROUTINE = new Set(['rango', 'tend_up', 'tend_down']);
+    const vela = ids.slice().sort((a, b) => ((ROUTINE.has(d.ex[a].ev) ? 0 : 1) - (ROUTINE.has(d.ex[b].ev) ? 0 : 1)) || (Math.abs(d.ex[b].R) - Math.abs(d.ex[a].R)))
+      .filter((id, i) => i === 0 || (i === 1 && !ROUTINE.has(d.ex[id].ev)));
+    for (const id of ids) {
       const x = d.ex[id], ctx = exCtx(id);
-      const pool = x.n === 1 ? CISNE[id] : x.n === 60 ? CRITICO[id] : EXH[id][x.b];
+      const pool = (x.n === 1 ? CISNE[id] : x.n === 60 ? CRITICO[id] : (EXH[id] || EXH.AME)[x.b]) || EXH.AME[x.b];
       const it = T(pick(rng, pool), ctx);
       out.items.push(Object.assign({ k: 'ex', ex: id, tag: E[id].nombre + ' · ' + NC.BANDS[x.b].nombre + ' ' + x.int }, it));
+      if (!vela.includes(id)) continue;
       let key = x.ev;
       if (key === 'rango') key = x.hint ? x.from : (x.from === 'acum' ? 'dist' : 'acum');
       const tl = TEC[key] || TEC.acum;
@@ -576,7 +664,8 @@
 
     /* 5. movidas corporativas */
     const movs = [];
-    for (const id of NC.EX_IDS) {
+    for (const id of ids) {
+      if (movs.length >= 3) break;
       const x = d.ex[id];
       const pool = exCorps(id).filter(k => !featured.has(k) && state.corps[k].special !== 'trauma');
       const pk = pool.length ? pick(rng, pool) : null;
@@ -598,7 +687,8 @@
       const ctx = corpCtx(z.k);
       st.push({ text: fill(s[0], ctx, rng), fx: fill(s[1], ctx, rng) });
     }
-    if (d.ex.ARA.b === 'crash' || d.ex.MIL.b === 'crash' || (d.ex.ARA.b === 'bear' && d.ex.MIL.b === 'bear')) {
+    const bs = ids.map(id => d.ex[id].b);
+    if (bs.includes('crash') || bs.filter(b => b === 'bear').length >= 2) {
       const v = pick(rng, VIOLENCIA);
       st.push({ text: fill(v[0], base, rng), fx: fill(v[1], base, rng) });
     }
@@ -611,7 +701,7 @@
       hooks.push(fill(g[z.o.r < 0 ? 'down' : 'up'], corpCtx(z.k), rng));
     }
     if (f && f.top && state.corps[f.top] && state.corps[f.bot]) hooks.push(fill(GANCHO_FAC, Object.assign({}, base, { ganadora: state.corps[f.top].fname, perdedora: state.corps[f.bot].fname }), rng));
-    if (d.ex.ARA.b === 'crash' || d.ex.MIL.b === 'crash') hooks.push(fill(GANCHO_CRASH, base, rng));
+    if (bs.includes('crash')) hooks.push(fill(GANCHO_CRASH, base, rng));
     out.hooks = hooks.slice(0, 3);
 
     out.outro = fill(pick(rng, OUTRO), base, rng);
@@ -621,8 +711,7 @@
 
   /* Resumen de una línea para el historial */
   function headline(d) {
-    const p = id => NC.BANDS[d.ex[id].b].corto + ' (' + NC.pct(d.ex[id].R) + ')';
-    return 'Tokio: ' + p('ARA') + ' · Washington: ' + p('MIL');
+    return NC.EX_IDS.filter(id => d.ex[id]).map(id => NC.EXCHANGES[id].corto + ' ' + NC.pct(d.ex[id].R)).join(' · ');
   }
 
   NC.News = { compose, fill, headline, ANCLA, ANALISTA, CRONISTA, SEC, EXH, TEC };

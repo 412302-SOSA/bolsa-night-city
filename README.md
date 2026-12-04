@@ -1,6 +1,15 @@
 # Bolsa de Night City
 
-Simulador de bolsa multijugador para Cyberpunk RED. Hay dos bolsas: la Bolsa Arasaka (ARS 500, con Kiji, Taka y Hato cotizando por separado) y la Bolsa Militech (MTI 2000). Cada semana tira 1d60 por bolsa, mueve los precios según un ciclo tipo Wyckoff y arma el noticiero de N54. La Mano Negra tira y edita la semana; los jugadores compran y venden a mercado.
+Simulador de bolsa multijugador para Cyberpunk RED. Hay cuatro bolsas, cada una con su índice:
+
+| Bolsa | Índice | Corpos |
+|---|---|---|
+| Bolsa Arasaka | ARS 500 | las tres facciones: Kiji, Taka y Hato |
+| Bolsa Militech | MTI 2000 | Militech |
+| Mercado Americano | NUSA 100 | Biotechnica, Ziggurat, Petrochem, Continental Brands, Rocklin Augmentics, Network 54, Trauma Team y Danger Girl |
+| Mercado Extranjero | EURASIA 50 | SovOil y Zhirafa |
+
+Cada semana tira 1d60 por bolsa, mueve los precios según un ciclo tipo Wyckoff y arma el noticiero de N54. La Mano Negra tira, edita y publica la semana (o adelanta varias de golpe); los jugadores compran y venden a mercado y ven cómo cerró cada bolsa, nunca las tiradas. Los gráficos se ven por semana o por mes. La bolsa abre con al menos 12 semanas de historia, y ninguna acción baja de 0,50 Ed ni ningún índice de 1 punto.
 
 **Página:** https://412302-sosa.github.io/bolsa-night-city/
 

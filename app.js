@@ -38,7 +38,8 @@
     tab: 'mercado', adminTab: 'semana', asPlayer: false,
     follow: null, sheet: null, tf: { side: 'C', q: 1, err: '' }, accErr: '',
     editAcc: null, corpForm: null, names: {}, timeout: false, err: '',
-    histCorp: null, histAll: false, users: [], loginErr: ''
+    histCorp: null, histAll: false, users: [], loginErr: '', ffN: 4,
+    gran: (() => { try { return localStorage.getItem('ncx-gran') === 'mes' ? 'mes' : 'sem'; } catch (e) { return 'sem'; } })()
   };
   try { S.follow = localStorage.getItem('ncx-follow') || null; } catch (e) { }
 
@@ -158,7 +159,8 @@
     const vals = spec.series.flatMap(s => s.v.filter(v => v != null && isFinite(v)));
     let lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
     if (lo === hi) { lo *= 0.97; hi *= 1.03; if (lo === hi) { lo -= 1; hi += 1; } }
-    const padv = (hi - lo) * 0.08; lo -= padv; hi += padv;
+    const vmin = lo, padv = (hi - lo) * 0.08; lo -= padv; hi += padv;
+    if (vmin >= 0 && lo < 0) lo = 0;   // precios e índices nunca muestran un eje negativo
     const x0 = xs[0], x1 = xs[xs.length - 1];
     const X = x => pl + (x - x0) / ((x1 - x0) || 1) * (W - pl - pr);
     const Y = v => pt + (1 - (v - lo) / (hi - lo)) * (H - pt - pb);
@@ -173,14 +175,23 @@
       o += '<line class="grid" x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y.toFixed(1) + '" y2="' + y.toFixed(1) + '"/>';
       o += '<text class="ax" x="' + (W - pr + 6) + '" y="' + (y + 4).toFixed(1) + '">' + esc(f(v)) + '</text>';
     }
-    o += '<text class="ax" x="' + pl + '" y="' + (H - 5) + '">Sem. ' + x0 + '</text><text class="ax" text-anchor="end" x="' + (W - pr) + '" y="' + (H - 5) + '">Sem. ' + x1 + '</text>';
+    const xl = i => spec.xl ? spec.xl[i] : 'Sem. ' + xs[i];
+    o += '<text class="ax" x="' + pl + '" y="' + (H - 5) + '">' + esc(xl(0)) + '</text><text class="ax" text-anchor="end" x="' + (W - pr) + '" y="' + (H - 5) + '">' + esc(xl(xs.length - 1)) + '</text>';
+    if (!narrow && xs.length > 6) { const mi = Math.floor((xs.length - 1) / 2); o += '<text class="ax" text-anchor="middle" x="' + X(xs[mi]).toFixed(1) + '" y="' + (H - 5) + '">' + esc(xl(mi)) + '</text>'; }
     spec.series.forEach((s, si) => {
       const pts = [];
       s.v.forEach((v, i) => { if (v != null && isFinite(v)) pts.push([X(xs[i]), Y(v)]); });
       if (!pts.length) return;
       const line = pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
       if (s.area) o += '<polygon class="area" points="' + line + ' ' + pts[pts.length - 1][0].toFixed(1) + ',' + (H - pb) + ' ' + pts[0][0].toFixed(1) + ',' + (H - pb) + '"/>';
-      o += '<polyline class="ln ' + (s.c || '') + '" points="' + line + '"/>';
+      if (s.ud && pts.length > 1) {
+        let up = '', dn = '';
+        for (let i = 1; i < pts.length; i++) {
+          const seg = 'M' + pts[i - 1][0].toFixed(1) + ' ' + pts[i - 1][1].toFixed(1) + 'L' + pts[i][0].toFixed(1) + ' ' + pts[i][1].toFixed(1);
+          if (pts[i][1] <= pts[i - 1][1]) up += seg; else dn += seg;
+        }
+        o += (up ? '<path class="ln u" d="' + up + '"/>' : '') + (dn ? '<path class="ln d" d="' + dn + '"/>' : '');
+      } else o += '<polyline class="ln ' + (s.c || '') + '" points="' + line + '"/>';
       if (si === 0) { const lp = pts[pts.length - 1]; o += '<circle class="lastdot" cx="' + lp[0].toFixed(1) + '" cy="' + lp[1].toFixed(1) + '" r="4"/>'; }
     });
     svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
@@ -202,18 +213,52 @@
     }
     return out;
   }
+  /* Semanas o meses: en meses queda el último cierre de cada mes. */
+  const monthLabel = iso => { const f = NC.dateParts(iso); return f.mes.slice(0, 3) + ' ' + String(f.anio).slice(-2); };
+  function monthly(weeks, vals) {
+    const x = [], v = [], xl = [], wk = [];
+    let key = null;
+    weeks.forEach((w, i) => {
+      const iso = NC.weekDate(S.market.start, w), k = iso.slice(0, 7);
+      if (k !== key) { key = k; x.push(x.length); v.push(vals[i]); xl.push(monthLabel(iso)); wk.push(w); }
+      else { v[v.length - 1] = vals[i]; wk[wk.length - 1] = w; }
+    });
+    return { x, v, xl, wk };
+  }
+  function shadeIdx(xs, phs, priv) {
+    const out = [];
+    xs.forEach((xv, i) => {
+      const p = phs[i]; if (!p) return;
+      const c = priv ? p : pubPhase(p), last = out[out.length - 1];
+      if (last && last.c === c && last.b === xs[i - 1]) last.b = xv; else out.push({ a: xv, b: xv, c });
+    });
+    return out;
+  }
+  function series(weeks, vals, all, phs) {
+    if (S.gran === 'mes') {
+      const M = monthly(weeks, vals), from = all ? 0 : Math.max(0, M.x.length - 24), sl = a => a.slice(from);
+      const x = sl(M.x);
+      return { x, xl: sl(M.xl), v: sl(M.v), shade: phs ? shadeIdx(x, sl(M.wk).map(w => phs[w]), showPhases()) : null };
+    }
+    const from = all ? 0 : Math.max(0, weeks.length - 27), x = weeks.slice(from);
+    return { x, v: vals.slice(from), shade: phs ? shadeIdx(x, x.map(w => phs[w]), showPhases()) : null };
+  }
+  const granWord = () => S.gran === 'mes' ? 'mes a mes' : 'semana a semana';
   function exSpec(id, all) {
-    const e = S.market.ex[id], n = e.hist.length, from = all ? 0 : Math.max(0, n - 27);
-    const x = [], v = [];
-    for (let w = from; w < n; w++) { x.push(w); v.push(e.hist[w]); }
-    return { x, series: [{ v, area: true }], shade: phaseShade(e.ph, from, n - 1, showPhases()), fmt: NC.num0, label: 'Evolución del ' + NC.EXCHANGES[id].idx };
+    const e = S.market.ex[id], weeks = e.hist.map((_, w) => w);
+    const z = series(weeks, e.hist, all, e.ph);
+    return { x: z.x, xl: z.xl, series: [{ v: z.v, area: true, ud: true }], shade: z.shade, fmt: NC.num0, label: 'Evolución del ' + NC.EXCHANGES[id].idx + ' ' + granWord() };
   }
   function corpSpec(k, all) {
-    const c = S.market.corps[k], h = c.hist || [], from = all ? 0 : Math.max(0, h.length - 27);
-    const x = [], v = [];
-    for (let i = from; i < h.length; i++) { x.push((c.listed || 0) + i); v.push(h[i]); }
-    return { x, series: [{ v, area: true, c: 's2' }], fmt: v2 => v2 >= 1000 ? NC.num0(v2) : NC.num2(v2), label: 'Precio de ' + c.short };
+    const c = S.market.corps[k], h = c.hist || [], weeks = h.map((_, i) => (c.listed || 0) + i);
+    const z = series(weeks, h, all, null);
+    return { x: z.x, xl: z.xl, series: [{ v: z.v, area: true, ud: true }], fmt: v2 => v2 >= 1000 ? NC.num0(v2) : NC.num2(v2), label: 'Precio de ' + c.short + ' ' + granWord() };
   }
+  function accSpec(vh) {
+    const z = series(vh.map(v => v[0]), vh.map(v => v[1]), true, null);
+    return { x: z.x, xl: z.xl, series: [{ v: z.v, area: true, ud: true }], fmt: NC.num0, label: 'Valor de la cuenta ' + granWord() };
+  }
+  const granToggle = () => '<div class="seg sm" role="group" aria-label="Escala de los gráficos"><button data-act="gran" data-id="sem" aria-pressed="' + (S.gran !== 'mes') + '">Semanas</button><button data-act="gran" data-id="mes" aria-pressed="' + (S.gran === 'mes') + '">Meses</button></div>';
   function legendHTML() {
     const items = showPhases()
       ? [['acum', 'Acumulación'], ['alza', 'Tendencia alcista'], ['dist', 'Distribución'], ['baja', 'Tendencia bajista']]
@@ -240,6 +285,13 @@
       '<polygon points="32,2 60,17 60,47 32,62 4,47 4,17"/><path class="f" d="M32 2v14M60 17l-13 7M60 47l-13-7M32 62V48M4 47l13-7M4 17l13 7"/>' +
       '<polygon class="f" points="32,16 47,24 47,40 32,48 17,40 17,24"/></svg><b>' + e + '</b><small>' + (n !== e ? 'nat. ' + n : '1d60') + '</small></div>';
   }
+  /* Lo que ve un jugador: cómo cerró el mercado, sin tiradas. */
+  function marketText(x) {
+    let s = (NC.BANDS[x.b] ? NC.BANDS[x.b].nombre : '') + ' ' + NC.intensity(x.e);
+    if (x.ev && PUBLIC_EV.has(x.ev)) s += ' · ' + NC.EVENTS[x.ev];
+    return s.trim();
+  }
+  const weekText = x => isAdmin() ? rollText(x, true) : marketText(x);
   function rollText(x, priv) {
     const band = NC.BANDS[x.b] ? NC.BANDS[x.b].nombre : x.b;
     const tot = x.tot != null ? x.tot : (x.e - x.n);
@@ -251,8 +303,8 @@
   function cycleHTML(e) {
     if (showPhases()) {
       const segs = [['acum', 'Acumulación', 'Acum.'], ['alza', 'Alza', 'Alza'], ['dist', 'Distribución', 'Dist.'], ['baja', 'Baja', 'Baja']];
-      let cap = 'Fase: ' + NC.PHASES[e.phase].nombre + ' · lleva ' + (e.pw || 0) + ' sem. · modificador al d60 ' + sign(NC.phaseMod(e));
-      if (e.pend) cap += ' · próxima semana ' + sign(e.pend) + ' (' + e.pendWhy + ')';
+      let cap = 'Fase: ' + NC.PHASES[e.phase].nombre + ' · lleva ' + (e.pw || 0) + ' sem.';
+      if (isAdmin()) { cap += ' · modificador al d60 ' + sign(NC.phaseMod(e)); if (e.pend) cap += ' · próxima semana ' + sign(e.pend) + ' (' + e.pendWhy + ')'; }
       if (e.phase === 'acum' || e.phase === 'dist') cap += ' · rango ' + NC.num0(e.rlo) + '–' + NC.num0(e.rhi);
       return '<div class="cycle">' + segs.map(s => '<span class="k-' + s[0] + (e.phase === s[0] ? ' on' : '') + '"><span class="lg">' + s[1] + '</span><span class="sh2">' + s[2] + '</span></span>').join('') + '</div><p class="cap">' + esc(cap) + (isAdmin() && !S.market.cfg.showPhase ? ' · los jugadores no ven la fase' : '') + '</p>';
     }
@@ -274,7 +326,8 @@
     if (S.mode === 'demo') ban = '<div class="banner">Modo demo: esta copia no está conectada a Firebase. Los datos quedan solo en este navegador.</div>';
     if (S.asPlayer) ban += '<div class="banner">Estás viendo la bolsa como un jugador. <button class="btn sm" data-act="as-player">Volver a la Mano Negra</button></div>';
     $('#banner').innerHTML = ban;
-    if (m) {
+    const nd = $('#netdir'); if (nd) nd.textContent = 'NETDIR://BOLSA.NC/' + (S.mode === 'login' ? 'ACCESO' : (TABS.find(t => t[0] === S.tab) || TABS[0])[1].toUpperCase().replace(/ /g, '_'));
+    if (m && !NC.isLegacy(m)) {
       const items = m.order.filter(k => m.corps[k] && !m.corps[k].off).map(k => { const c = m.corps[k], r = weekChange(c); return '<span><b>' + esc(c.tk) + '</b>' + esc(NC.num2(c.price)) + ' <span class="' + cls(r) + '">' + esc(NC.pct(r)) + '</span></span>'; });
       const ix = NC.EX_IDS.map(i => { const s = lastSum(); const r = s ? s[i].R : 0; return '<span><b>' + NC.EXCHANGES[i].idx + '</b>' + esc(NC.num2(m.ex[i].level)) + ' <span class="' + cls(r) + '">' + esc(NC.pct(r)) + '</span></span>'; });
       const line = ix.concat(items).join('');
@@ -287,20 +340,25 @@
 
   /* ================= vistas ================= */
   function viewMercado() {
-    const m = S.market;
+    const m = S.market, s = lastSum();
     const date = NC.fechaLarga(NC.weekDate(m.start, m.week));
     let h = '<div class="mk-head"><div><h1 class="h1">Semana ' + m.week + ' · ' + esc(date) + '</h1>' +
-      '<p class="sub">Dos bolsas, una tirada de 1d60 por semana cada una. Comprás y vendés a precio de mercado.</p></div>' +
-      '<span class="status"><span class="dot' + (m.cfg.open ? '' : ' off') + '"></span>' + (m.cfg.open ? 'Mercado abierto' : 'Mercado cerrado por la Mano Negra') + '</span></div>';
+      '<p class="sub">Cuatro bolsas que se mueven cada semana. Comprás y vendés a precio de mercado.</p></div>' +
+      '<div class="mk-tools"><span class="status"><span class="dot' + (m.cfg.open ? '' : ' off') + '"></span>' + (m.cfg.open ? 'Mercado abierto' : 'Mercado cerrado por la Mano Negra') + '</span>' + granToggle() + '</div></div>';
+    h += '<nav class="ixstrip" aria-label="Índices">' + NC.EX_IDS.map(id => {
+      const e = m.ex[id], X = NC.EXCHANGES[id], R = s && s[id] ? s[id].R : 0;
+      return '<a class="ix" href="#bn-' + id + '" data-act="ix-go" data-id="' + id + '"><span class="ix-n">' + esc(X.idx) + '</span><span class="ix-x">' + esc(X.nombre) + '</span><b class="num">' + esc(NC.num2(e.level)) + '</b><span class="chg ' + cls(R) + '">' + esc(NC.pct(R)) + '</span></a>';
+    }).join('') + '</nav>';
     h += '<div class="boards">' + NC.EX_IDS.map(board).join('') + '</div>';
     return h;
   }
   function board(id) {
     const m = S.market, e = m.ex[id], X = NC.EXCHANGES[id], s = lastSum(), x = s ? s[id] : null;
     const R = x ? x.R : 0;
-    let h = '<section class="board" aria-labelledby="bn-' + id + '"><header class="bh"><div><h2 class="bname" id="bn-' + id + '">' + X.nombre + '</h2><div class="bidx">' + X.idx + ' · ' + X.ciudad + '</div></div>' + (x ? die(x.n, x.e, x.b) : '') + '</header>';
+    let h = '<section class="board" id="bn-' + id + '" aria-labelledby="bt-' + id + '"><div class="vlabel" aria-hidden="true"><span>' + esc(X.idx) + '</span><span class="slash">//////////</span><span>' + esc(X.ciudad) + '</span></div>';
+    h += '<header class="bh"><div><h2 class="bname" id="bt-' + id + '">' + X.nombre + '</h2><div class="bidx">' + X.idx + ' · ' + X.ciudad + ' · ' + corpsOf(id).length + (corpsOf(id).length === 1 ? ' corpo' : ' corpos') + '</div></div>' + (x && isAdmin() ? die(x.n, x.e, x.b) : '') + '</header>';
     h += '<div class="blevel"><span class="big num">' + esc(NC.num2(e.level)) + '</span><span class="chg ' + cls(R) + '">' + esc(NC.pct(R)) + '</span></div>';
-    h += '<div class="bmeta">' + (x ? esc(rollText(x, showPhases())) : 'Todavía no se tiró ninguna semana') + ' · Índice del pánico ' + e.vix + '</div>';
+    h += '<div class="bmeta">' + (x ? esc(weekText(x)) : 'Todavía no cerró ninguna semana') + ' · Índice del pánico ' + e.vix + '</div>';
     h += cycleHTML(e);
     h += fig('ex-' + id, exSpec(id, false)) + legendHTML();
     h += '<ul class="clist">' + corpsOf(id).map(row).join('') + '</ul></section>';
@@ -327,7 +385,7 @@
     let h = nav + '<article class="news"><div class="onair"><span class="live">EN VIVO</span>N54 · Bolsa al Rojo Vivo · con ' + esc(NC.News.ANCLA) + '</div>';
     h += '<h1 class="h1">Semana ' + d.n + ' · ' + esc(NC.fechaLarga(d.date)) + '</h1>';
     h += '<p class="intro">' + esc(nw.intro) + '</p>';
-    h += '<div class="rolls">' + NC.EX_IDS.map(id => { const x = d.ex[id]; return x ? '<div class="rollc">' + die(x.n, x.e, x.b) + '<p><b>' + NC.EXCHANGES[id].nombre + ' · ' + NC.EXCHANGES[id].idx + ' <span class="' + cls(x.R) + '">' + esc(NC.pct(x.R)) + '</span></b><br>' + esc(rollText(x, showPhases())) + '</p></div>' : ''; }).join('') + '</div>';
+    h += '<div class="rolls">' + NC.EX_IDS.map(id => { const x = d.ex[id]; return x && NC.EXCHANGES[id] ? '<div class="rollc">' + (isAdmin() ? die(x.n, x.e, x.b) : '') + '<p><b>' + NC.EXCHANGES[id].idx + ' <span class="' + cls(x.R) + '">' + esc(NC.pct(x.R)) + '</span></b><br><span class="sub">' + esc(NC.EXCHANGES[id].nombre) + '</span><br>' + esc(weekText(x)) + '</p></div>' : ''; }).join('') + '</div>';
     for (const it of nw.items || []) {
       const c = it.id && m.corps[it.id];
       h += '<section class="item' + (it.k === 'tec' ? ' tec' : '') + '"><div class="tag">' + (c && it.k !== 'tec' ? emblem(c, 22) : '') + esc(it.tag) + '</div><h3>' + esc(it.title) + '</h3><p>' + esc(it.body) + '</p></section>';
@@ -335,9 +393,9 @@
     if ((nw.street || []).length) h += '<section class="street"><h2>Impacto en la calle</h2><p class="by">Con ' + esc(NC.News.CRONISTA) + ', desde la vereda</p><ul>' + nw.street.map(s => '<li><p>' + esc(s.text) + '</p><p class="fx">Para la mesa: ' + esc(s.fx) + '</p></li>').join('') + '</ul></section>';
     if (isAdmin() && S.gmWeek && (S.gmWeek.hooks || []).length) h += '<section class="hooks"><h2>Ganchos para la mesa</h2><p class="sub">Solo los ve la Mano Negra.</p><ul>' + S.gmWeek.hooks.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul></section>';
     h += '<p class="outro">' + esc(nw.outro) + '</p><p class="sponsor">' + esc(nw.sponsor) + '</p>';
-    h += '<h2 class="h2" style="margin-top:22px">Cómo cerró cada corpo</h2><div class="scroll"><table class="tbl stack"><thead><tr><th>Corpo</th><th>Bolsa</th><th class="r">Tirada</th><th class="r">Variación</th><th class="r">Cierre</th></tr></thead><tbody>';
+    h += '<h2 class="h2" style="margin-top:22px">Cómo cerró cada corpo</h2><div class="scroll"><table class="tbl stack"><thead><tr><th>Corpo</th><th>Bolsa</th>' + (isAdmin() ? '<th class="r">Tirada</th>' : '') + '<th class="r">Variación</th><th class="r">Cierre</th></tr></thead><tbody>';
     const ids = Object.keys(d.corps || {}).sort((a, b) => d.corps[b].r - d.corps[a].r);
-    for (const k of ids) { const o = d.corps[k], c = m.corps[k]; h += '<tr><td data-l="Corpo"><span class="tk">' + (c ? emblem(c, 22) : '') + esc(c ? c.short : k) + '</span></td><td data-l="Bolsa">' + esc(c ? NC.EXCHANGES[c.ex].idx : '') + '</td><td class="r" data-l="Tirada">' + o.n + '</td><td class="r ' + cls(o.r) + '" data-l="Variación">' + esc(NC.pct(o.r)) + '</td><td class="r num" data-l="Cierre">' + esc(NC.money(o.price)) + '</td></tr>'; }
+    for (const k of ids) { const o = d.corps[k], c = m.corps[k]; h += '<tr><td data-l="Corpo"><span class="tk">' + (c ? emblem(c, 22) : '') + esc(c ? c.short : k) + '</span></td><td data-l="Bolsa">' + esc(c && NC.EXCHANGES[c.ex] ? NC.EXCHANGES[c.ex].idx : '') + '</td>' + (isAdmin() ? '<td class="r" data-l="Tirada">' + o.n + '</td>' : '') + '<td class="r ' + cls(o.r) + '" data-l="Variación">' + esc(NC.pct(o.r)) + '</td><td class="r num" data-l="Cierre">' + esc(NC.money(o.price)) + '</td></tr>'; }
     h += '</tbody></table></div>';
     if (d.edited) h += '<p class="hint">Esta semana tiene ajustes manuales de la Mano Negra.</p>';
     return h + '</article>';
@@ -359,7 +417,7 @@
       '<div class="kpi"><small>En acciones</small><b class="num">' + esc(NC.money(hv)) + '</b></div>' +
       '<div class="kpi"><small>Ganancia no realizada</small><b class="num ' + cls(pl) + '">' + esc((pl > 0 ? '+' : pl < 0 ? '−' : '') + NC.money(Math.abs(pl))) + '</b></div>' +
       '<div class="kpi"><small>Última semana</small><b class="' + cls(wk) + '">' + esc(NC.pct(wk)) + '</b></div></div>';
-    if (vh.length > 1) h += '<div class="panel"><h2 class="h3" style="margin-top:0">Valor de la cuenta semana a semana</h2>' + fig('acc', { x: vh.map(v => v[0]), series: [{ v: vh.map(v => v[1]), area: true, c: 's2' }], fmt: NC.num0, label: 'Valor de la cuenta' }, 'small') + '</div>';
+    if (vh.length > 1) h += '<div class="panel"><div class="ph"><h2 class="h3">Valor de la cuenta ' + granWord() + '</h2>' + granToggle() + '</div>' + fig('acc', accSpec(vh), 'small') + '</div>';
     const pos = Object.keys(a.pos || {}).filter(k => a.pos[k] && a.pos[k].q > 0 && m.corps[k]);
     h += '<div class="panel"><h2 class="h3" style="margin-top:0">Cartera</h2>';
     if (!pos.length) h += '<p class="sub">No tenés acciones. Andá al Mercado y tocá una corpo para comprar.</p>';
@@ -401,10 +459,10 @@
   }
 
   function viewHistorial() {
-    const m = S.market, all = S.histAll;
+    const m = S.market, all = S.histAll, mes = S.gran === 'mes';
     let h = '<div class="mk-head"><div><h1 class="h1">Historial de la bolsa</h1><p class="sub">' + m.week + ' semanas publicadas. Tocá una semana para ver su noticiero.</p></div>' +
-      '<button class="btn sm" data-act="hist-all">' + (all ? 'Ver últimas 26 semanas' : 'Ver toda la historia') + '</button></div>';
-    h += '<div class="boards">' + NC.EX_IDS.map(id => '<section class="board"><header class="bh"><div><h2 class="bname">' + NC.EXCHANGES[id].idx + '</h2><div class="bidx">' + NC.EXCHANGES[id].nombre + ' · ' + esc(NC.num2(m.ex[id].level)) + ' puntos · máximo ' + esc(NC.num2(m.ex[id].peak)) + '</div></div></header>' + fig('h-' + id, exSpec(id, all), 'tall') + legendHTML() + '<div style="height:12px"></div></section>').join('') + '</div>';
+      '<div class="mk-tools">' + granToggle() + '<button class="btn sm" data-act="hist-all">' + (all ? (mes ? 'Ver últimos 24 meses' : 'Ver últimas 26 semanas') : 'Ver toda la historia') + '</button></div></div>';
+    h += '<div class="boards">' + NC.EX_IDS.map(id => '<section class="board"><div class="vlabel" aria-hidden="true"><span>' + esc(NC.EXCHANGES[id].idx) + '</span><span class="slash">//////////</span><span>' + esc(NC.EXCHANGES[id].ciudad) + '</span></div><header class="bh"><div><h2 class="bname">' + NC.EXCHANGES[id].idx + '</h2><div class="bidx">' + NC.EXCHANGES[id].nombre + ' · ' + esc(NC.num2(m.ex[id].level)) + ' puntos · máximo ' + esc(NC.num2(m.ex[id].peak)) + '</div></div></header>' + fig('h-' + id, exSpec(id, all), 'tall') + legendHTML() + '<div style="height:12px"></div></section>').join('') + '</div>';
     const k = S.histCorp && m.corps[S.histCorp] ? S.histCorp : m.order[0];
     if (k) {
       const c = m.corps[k], first = c.hist[0], chg = first ? c.price / first - 1 : 0;
@@ -412,14 +470,16 @@
         '<p class="sub">' + esc(c.short) + ': ' + esc(NC.money(c.price)) + ' · desde que cotiza <span class="' + cls(chg) + '">' + esc(NC.pct(chg)) + '</span></p>' + fig('hc', corpSpec(k, all), 'tall') + '</div>';
     }
     if (!m.sum.length) return h;
-    h += '<div class="panel"><h2 class="h3" style="margin-top:0">Semana por semana</h2><div class="scroll"><table class="tbl stack"><thead><tr><th>Semana</th>' + NC.EX_IDS.map(id => '<th>' + NC.EXCHANGES[id].idx + '</th><th class="r">Var.</th>').join('') + '</tr></thead><tbody>';
+    const adm = isAdmin(), pv = showPhases();
+    h += '<div class="panel"><h2 class="h3" style="margin-top:0">Semana por semana</h2><div class="scroll"><table class="tbl stack hist"><thead><tr><th>Semana</th>' + NC.EX_IDS.map(id => '<th>' + NC.EXCHANGES[id].idx + '</th>').join('') + '</tr></thead><tbody>';
     for (let i = m.sum.length - 1; i >= 0; i--) {
       const s = m.sum[i];
       h += '<tr class="click" data-act="wk-open" data-id="' + s.w + '"><td data-l="Semana"><b>' + s.w + '</b> · ' + esc(NC.fechaCorta(s.d || NC.weekDate(m.start, s.w))) + '</td>';
       for (const id of NC.EX_IDS) {
-        const x = s[id], pv = showPhases();
+        const x = s[id];
+        if (!x) { h += '<td data-l="' + NC.EXCHANGES[id].idx + '"></td>'; continue; }
         const ph = pv ? NC.PHASES[x.f].nombre + (x.t !== x.f ? ' → ' + NC.PHASES[x.t].nombre : '') : phaseName(pubPhase(x.f));
-        h += '<td data-l="' + NC.EXCHANGES[id].idx + '"><span class="bd-' + x.b + '">' + x.n + (x.e !== x.n ? '→' + x.e : '') + ' · ' + esc(NC.BANDS[x.b].corto) + '</span><br><small class="sub">' + esc(ph + (pv && x.ev ? ' · ' + NC.EVENTS[x.ev] : '')) + '</small></td><td class="r ' + cls(x.R) + '" data-l="Variación">' + esc(NC.pct(x.R)) + '</td>';
+        h += '<td data-l="' + NC.EXCHANGES[id].idx + '"><b class="' + cls(x.R) + '">' + esc(NC.pct(x.R)) + '</b> <span class="bd-' + x.b + '">' + (adm ? x.n + (x.e !== x.n ? '→' + x.e : '') + ' · ' : '') + esc(NC.BANDS[x.b].corto) + '</span><br><small class="sub">' + esc(ph + (adm && x.ev ? ' · ' + NC.EVENTS[x.ev] : '')) + '</small></td>';
       }
       h += '</tr>';
     }
@@ -448,9 +508,9 @@
     if (!c) { el.hidden = true; el.innerHTML = ''; return; }
     const r = weekChange(c), first = c.hist[0], since = first ? c.price / first - 1 : 0;
     const risk = c.special === 'trauma' ? 'Defensiva (regla Trauma Team)' : 'Beta ' + String(c.beta == null ? 1 : c.beta).replace('.', ',') + ' · volatilidad propia ' + Math.round((c.idio == null ? 0.07 : c.idio) * 100) + ' %';
-    let h = '<div class="card" role="dialog" aria-modal="true" aria-labelledby="sh-t"><div class="sh-h">' + emblem(c, 56) + '<div><h2 id="sh-t">' + esc(c.short) + '</h2><div class="sub">' + esc(c.tk + ' · ' + NC.EXCHANGES[c.ex].nombre + (c.off ? ' · cotización suspendida' : '')) + '</div></div><button class="btn sm ghost x" data-act="sheet-close" aria-label="Cerrar">' + icon('x') + '</button></div>';
+    let h = '<div class="card" role="dialog" aria-modal="true" aria-labelledby="sh-t"><div class="sh-h">' + emblem(c, 56) + '<div><h2 id="sh-t">' + esc(c.short) + '</h2><div class="sub">' + esc(c.tk + ' · ' + (NC.EXCHANGES[c.ex] ? NC.EXCHANGES[c.ex].nombre : '') + (c.off ? ' · cotización suspendida' : '')) + '</div></div><button class="btn sm ghost x" data-act="sheet-close" aria-label="Cerrar">' + icon('x') + '</button></div>';
     h += '<div class="blevel" style="padding:10px 0 0"><span class="big num">' + esc(NC.money(c.price)) + '</span><span class="chg ' + cls(r) + '">' + esc(NC.pct(r)) + ' en la semana</span></div><p class="sub">Desde que cotiza: <span class="' + cls(since) + '">' + esc(NC.pct(since)) + '</span></p>';
-    h += fig('sheet-' + k, corpSpec(k, false), 'small');
+    h += '<div class="ph" style="margin-top:8px"><span class="sub">Precio ' + granWord() + '</span>' + granToggle() + '</div>' + fig('sheet-' + k, corpSpec(k, false), 'small');
     h += '<dl class="facts">' + [['Nombre', c.name], ['Rubro', NC.SECTORS[c.sector] || c.sector], ['Sede', c.sede], ['Funcionario jefe', c.jefe], ['Rostro', c.rostro], ['Empleados', c.emp], ['Perfil de riesgo', risk], ['Rivales', (c.riv || []).map(x => m.corps[x] ? m.corps[x].short : x).concat(c.rivx || []).join(', ')]].filter(f => f[1]).map(f => '<div><dt>' + f[0] + '</dt><dd>' + esc(f[1]) + '</dd></div>').join('') + '</dl>';
     if (c.desc) h += '<p>' + esc(c.desc) + '</p>';
     h += tradeBox(k);
@@ -493,7 +553,7 @@
     const t = S.adminTab;
     let h = '<h1 class="h1">Panel de la Mano Negra</h1><p class="sub">Vos movés los hilos: tirás la semana, editás lo que haga falta y lo publicás para la mesa.</p>';
     h += '<div class="subtabs" role="group" aria-label="Secciones del panel" style="margin-top:12px">' + [['semana', 'Semana'], ['cuentas', 'Cuentas'], ['corpos', 'Corpos'], ['ajustes', 'Ajustes'], ['reglas', 'Reglas']].map(s => '<button data-act="atab" data-id="' + s[0] + '" aria-pressed="' + (t === s[0]) + '">' + s[1] + '</button>').join('') + '</div>';
-    if (t === 'semana') h += S.draft ? draftEditor() : genPanel();
+    if (t === 'semana') h += (S.draft ? draftEditor() : genPanel()) + ffPanel();
     else if (t === 'cuentas') h += accountsPanel();
     else if (t === 'corpos') h += corpsPanel();
     else if (t === 'ajustes') h += settingsPanel();
@@ -502,17 +562,23 @@
   }
   function genPanel() {
     const m = S.market, n = m.week + 1;
-    let h = '<section class="panel mn"><h2 class="h2">Tirar la semana ' + n + '</h2><p class="sub">' + esc(NC.fechaLarga(NC.weekDate(m.start, n))) + '. Cada bolsa tira 1d60; la fase del ciclo, la deriva, el contagio y los arrastres modifican la tirada. Un 1 natural siempre es catástrofe y un 60 natural siempre es euforia.</p>';
+    let h = '<section class="panel mn"><h2 class="h2">Tirar la semana ' + n + '</h2><p class="sub">' + esc(NC.fechaLarga(NC.weekDate(m.start, n))) + '. Cada una de las cuatro bolsas tira 1d60; la fase del ciclo, la deriva, el contagio y los arrastres modifican la tirada. Un 1 natural siempre es catástrofe y un 60 natural siempre es euforia.</p>';
     h += '<div class="dgrid" style="margin-top:12px">' + NC.EX_IDS.map(id => {
       const e = m.ex[id];
       const mods = [['Fase (' + NC.PHASES[e.phase].nombre + ', ' + (e.pw || 0) + ' sem.)', NC.phaseMod(e)], ['Deriva corporativa', Number(m.cfg.drift) || 0]];
       if (e.pend) mods.push([e.pendWhy || 'Arrastre', e.pend]);
-      return '<div class="dex"><h3>' + NC.EXCHANGES[id].nombre + '</h3><ul class="mods">' + mods.map(x => '<li><span>' + esc(x[0]) + '</span><b>' + sign(x[1]) + '</b></li>').join('') + '<li><span>Contagio de la otra bolsa</span><b>según su tirada (±2)</b></li></ul>' +
+      return '<div class="dex"><h3>' + NC.EXCHANGES[id].nombre + '</h3><ul class="mods">' + mods.map(x => '<li><span>' + esc(x[0]) + '</span><b>' + sign(x[1]) + '</b></li>').join('') + '<li><span>Contagio de las otras bolsas (promedio de sus tiradas)</span><b>±2</b></li></ul>' +
         '<div class="row"><div><label class="f" for="g-f-' + id + '">Forzar tirada natural</label><input type="number" id="g-f-' + id + '" min="1" max="60" placeholder="Al azar"></div><div><label class="f" for="g-x-' + id + '">Modificador extra</label><input type="number" id="g-x-' + id + '" min="-20" max="20" value="0"></div></div></div>';
     }).join('') + '</div>';
     h += '<div class="btns"><button class="btn red" data-act="gen"' + (S.busy ? ' disabled' : '') + '>Tirar 1d60 y armar el borrador</button></div><p class="hint">El borrador lo ves solo vos. Nada cambia para los jugadores hasta que lo publiques.</p></section>';
     if (m.week) h += '<section class="panel"><h2 class="h3" style="margin-top:0">Última semana publicada: ' + m.week + '</h2><p class="sub">Si te equivocaste, podés deshacerla desde Ajustes.</p><div class="btns"><a class="btn" href="#noticiero">Ver el noticiero</a></div></section>';
     return h;
+  }
+  function ffPanel() {
+    const m = S.market;
+    return '<section class="panel"><h2 class="h3" style="margin-top:0">Adelantar el tiempo</h2><p class="sub">Simula y publica varias semanas seguidas con tiradas al azar, cada una con su noticiero. En el medio nadie opera: las carteras quedan como están y su valor se actualiza semana a semana.' + (S.draft ? ' El borrador actual se descarta.' : '') + '</p>' +
+      '<form id="f-ff" class="inline" style="margin-top:10px"><label class="f" for="ff-n" style="margin:0;align-self:center">Semanas</label><input type="number" id="ff-n" min="1" max="104" step="1" value="' + esc(S.ffN) + '" style="max-width:110px"><button class="btn red" type="submit"' + (S.busy ? ' disabled' : '') + '>Adelantar</button></form>' +
+      '<p class="hint">Hoy es la semana ' + m.week + '. Podés deshacer las semanas de a una desde Ajustes.</p></section>';
   }
   function draftEditor() {
     const m = S.market, d = S.draft;
@@ -605,7 +671,7 @@
     h += '<label class="f" for="cf-desc">Descripción *</label><textarea id="cf-desc" maxlength="900" required>' + esc(f.desc || '') + '</textarea>';
     h += '<div class="row"><div><label class="f" for="cf-color">Color del emblema</label><input type="text" id="cf-color" maxlength="9" placeholder="#c8001a" value="' + esc(f.color || '') + '"></div><div><label class="f" for="cf-glyph">Símbolo (1 a 3 letras)</label><input type="text" id="cf-glyph" maxlength="3" value="' + esc(f.glyph || '') + '"></div></div>';
     h += '<label class="f" for="cf-img">Imagen o logo propio</label><input type="file" id="cf-img" accept="image/png,image/jpeg,image/webp,image/gif"><p class="hint">Se achica a 112 px y se guarda dentro de la base.</p><div class="preview">' + emblem(f, 56) + '<span class="hint" id="cf-imgmsg">' + (f.img || f.imgData ? 'Tiene imagen propia.' : 'Sin imagen: se usa el emblema generado.') + '</span>' + (f.img || f.imgData ? ' <button class="btn sm ghost" type="button" data-act="corp-noimg">Quitar imagen</button>' : '') + '</div>';
-    h += '<details' + (f.risk ? '' : ' open') + '><summary>Avanzado: cómo se mueve en el mercado</summary><div class="row"><div><label class="f" for="cf-beta">Beta (sensibilidad a su bolsa)</label><input type="number" id="cf-beta" step="0.05" value="' + esc(f.beta == null ? 1 : f.beta) + '"></div><div><label class="f" for="cf-xb">Beta cruzada (a la otra bolsa)</label><input type="number" id="cf-xb" step="0.05" value="' + esc(f.xb || 0) + '"></div><div><label class="f" for="cf-idio">Volatilidad propia (%)</label><input type="number" id="cf-idio" step="0.5" min="0" max="40" value="' + esc(((f.idio == null ? 0.07 : f.idio) * 100).toFixed(1)) + '"></div></div><label class="chk"><input type="checkbox" id="cf-tt"' + (f.special === 'trauma' ? ' checked' : '') + '> Usar la regla defensiva de Trauma Team (sube en Bear y solo cae por debajo del umbral)</label></details>';
+    h += '<details' + (f.risk ? '' : ' open') + '><summary>Avanzado: cómo se mueve en el mercado</summary><div class="row"><div><label class="f" for="cf-beta">Beta (sensibilidad a su bolsa)</label><input type="number" id="cf-beta" step="0.05" value="' + esc(f.beta == null ? 1 : f.beta) + '"></div><div><label class="f" for="cf-xb">Beta cruzada (al promedio de las otras bolsas)</label><input type="number" id="cf-xb" step="0.05" value="' + esc(f.xb || 0) + '"></div><div><label class="f" for="cf-idio">Volatilidad propia (%)</label><input type="number" id="cf-idio" step="0.5" min="0" max="40" value="' + esc(((f.idio == null ? 0.07 : f.idio) * 100).toFixed(1)) + '"></div></div><label class="chk"><input type="checkbox" id="cf-tt"' + (f.special === 'trauma' ? ' checked' : '') + '> Usar la regla defensiva de Trauma Team (sube en Bear y solo cae por debajo del umbral)</label></details>';
     h += '<div class="btns"><button class="btn yel" type="submit"' + (S.busy ? ' disabled' : '') + '>' + (isNew ? 'Crear corpo' : 'Guardar cambios') + '</button><button class="btn ghost" type="button" data-act="corp-cancel">Cancelar</button></div><p class="err" id="cf-err"></p></form></section>';
     return h;
   }
@@ -618,23 +684,25 @@
       '<div><label class="f" for="cg-drift">Deriva corporativa (mod. al d60)</label><input type="number" id="cg-drift" min="-5" max="5" step="1" value="' + esc(c.drift) + '"></div>' +
       '<div><label class="f" for="cg-date">Fecha de la semana 0</label><input type="date" id="cg-date" value="' + esc(m.start) + '"></div></div>' +
       '<label class="chk"><input type="checkbox" id="cg-open"' + (c.open ? ' checked' : '') + '> Mercado abierto (los jugadores pueden comprar y vender)</label>' +
-      '<label class="chk"><input type="checkbox" id="cg-cont"' + (c.contagion !== false ? ' checked' : '') + '> Contagio entre bolsas (±2 según la tirada de la otra)</label>' +
+      '<label class="chk"><input type="checkbox" id="cg-cont"' + (c.contagion !== false ? ' checked' : '') + '> Contagio entre bolsas (±2 según el promedio de las tiradas de las otras)</label>' +
       '<label class="chk"><input type="checkbox" id="cg-phase"' + (c.showPhase ? ' checked' : '') + '> Mostrar a los jugadores la fase de Wyckoff (acumulación o distribución)</label>' +
       '<div class="btns"><button class="btn yel" type="submit">Guardar ajustes</button></div></form></section>';
     h += '<section class="panel"><h2 class="h3" style="margin-top:0">Vista</h2><p class="sub">Mirá la bolsa como la ve un jugador, sin fases ocultas ni ganchos.</p><div class="btns"><button class="btn" data-act="as-player">Ver como jugador</button></div></section>';
     h += '<section class="panel"><h2 class="h3" style="margin-top:0">Respaldo</h2><p class="sub">El plan gratis de Firebase no guarda copias automáticas. Descargá un respaldo después de cada sesión: incluye el mercado, los noticieros, los ganchos y todas las cuentas.</p>' + restoreHTML() + '</section>';
     h += '<section class="panel"><h2 class="h3" style="margin-top:0;color:var(--down)">Zona peligrosa</h2>';
     h += '<p class="sub">Deshacer devuelve índices y precios a la semana anterior y borra su noticiero. Las operaciones que hicieron los jugadores se mantienen.</p><div class="btns"><button class="btn danger" data-act="undo"' + (m.week ? '' : ' disabled') + '>Deshacer la semana ' + m.week + '</button></div>';
-    h += '<p class="sub" style="margin-top:14px">Reiniciar vuelve a cargar las corpos del manual, borra todas las semanas y arranca un mercado nuevo.</p><div class="btns"><button class="btn danger" data-act="reset">Reiniciar el mercado…</button></div></section>';
+    h += '<p class="sub" style="margin-top:14px">Reiniciar vuelve a cargar las corpos del manual, borra todas las semanas y arranca un mercado nuevo con ' + NC.MIN_PRE + ' semanas de historia.</p><div class="btns"><button class="btn danger" data-act="reset">Reiniciar el mercado…</button></div></section>';
     return h;
   }
   function rulesPanel() {
-    return '<section class="panel"><h2 class="h2">Cómo funciona el motor</h2>' +
+    return '<section class="panel"><h2 class="h2">Cómo funciona el motor</h2><p class="sub">Solo lo ve la Mano Negra. Los jugadores ven cómo cerró cada mercado, nunca las tiradas.</p>' +
+      '<p><b>Cuatro bolsas.</b> Bolsa Arasaka (las tres facciones), Bolsa Militech, Mercado Americano (Biotechnica, Ziggurat, Petrochem, Continental Brands, Rocklin, Network 54, Trauma Team y Danger Girl) y Mercado Extranjero (SovOil y Zhirafa). Las corpos nuevas van a la bolsa que elijas.</p>' +
       '<p><b>1d60 por bolsa.</b> 1–10 Bear market duro, 11–20 Bear market, 21–40 Lateral, 41–50 Bull market, 51–60 Bull market duro. Dentro de cada banda el número importa: un 1 es una catástrofe (el índice cae entre 10 y 16 %), un 10 es una caída de 3 a 4 %, un 20 apenas un 1 % y un 60 una euforia de 7 a 11 %. Las caídas son más violentas que las subas, como en los mercados reales, y la volatilidad acumulada decide dónde cae cada semana dentro de ese rango.</p>' +
-      '<p><b>Modificadores.</b> La tirada natural se ajusta con la fase del ciclo, la deriva corporativa (+2 por defecto, la inflación de la reconstrucción), el contagio de la otra bolsa (±2) y los arrastres de eventos de la semana anterior. Un 1 natural siempre es catástrofe y un 60 natural siempre es euforia.</p>' +
+      '<p><b>Modificadores.</b> La tirada natural se ajusta con la fase del ciclo, la deriva corporativa (+2 por defecto, la inflación de la reconstrucción), el contagio de las otras bolsas (±2 según el promedio de sus tiradas) y los arrastres de eventos de la semana anterior. Un 1 natural siempre es catástrofe y un 60 natural siempre es euforia.</p>' +
       '<p><b>Ciclo de Wyckoff.</b> Cada bolsa está en Acumulación, Tendencia alcista, Distribución o Tendencia bajista. Las tendencias suman o restan 4 al d60 y se cansan con el tiempo; los rangos acumulan presión de ruptura. Eventos: spring (sacudida que rebota), signo de fuerza (ruptura alcista), clímax comprador (techo eufórico), upthrust (trampa alcista), signo de debilidad (ruptura bajista), clímax vendedor (capitulación que suele marcar el piso) y rebote del gato muerto. En 20.000 semanas simuladas, las alzas duran unas 8 semanas, las bajas unas 6 y los rangos unas 4.</p>' +
-      '<p><b>Corpos.</b> Cada corpo tira su propio 1d60 (su noticia de la semana) y se mueve según su beta con su bolsa más ese golpe propio. Las tres facciones de Arasaka compiten: la que mejor tira le saca valor a la que peor tira. Una tirada extrema de una corpo golpea a un rival.</p>' +
+      '<p><b>Corpos.</b> Cada corpo tira su propio 1d60 (su noticia de la semana) y se mueve según su beta con su bolsa más ese golpe propio; la beta cruzada la ata al promedio de las otras bolsas. Las tres facciones de Arasaka compiten: la que mejor tira le saca valor a la que peor tira. Una tirada extrema de una corpo golpea a un rival.</p>' +
       '<p><b>Trauma Team.</b> Sube un poco en los Bear, algo más en los Bull y solo cae cuando la tirada efectiva de su bolsa es igual o menor al umbral (10 por defecto, configurable en Ajustes). Cuando cae, lo hace a un 40 % de lo que cae su bolsa.</p>' +
+      '<p><b>Pisos.</b> Ninguna acción baja de ' + esc(NC.money(NC.MIN_PRICE)) + ' ni ningún índice de ' + NC.MIN_LEVEL + ' punto, y nada pierde más del 95 % en una semana, aunque edites los números a mano.</p>' +
       '<p><b>Volatilidad.</b> Después de semanas violentas, las siguientes también se mueven más (índice del pánico).</p></section>';
   }
 
@@ -644,12 +712,18 @@
       (S.busy ? '<p class="hint">' + esc(S.busy) + '</p>' : '');
   }
   function viewInit() {
-    if (!S.me.owner) return '<div class="gate"><h1 class="h1">La bolsa todavía no abrió</h1><p>La Mano Negra tiene que inicializar el mercado. Volvé en un rato.</p></div>';
-    return '<div class="gate" style="text-align:left"><h1 class="h1">Abrir la bolsa de Night City</h1><p class="sub">Se cargan las 3 facciones de Arasaka y las 11 corpos del manual (págs. 267–282), repartidas entre la Bolsa Arasaka y la Bolsa Militech.</p>' +
-      '<form id="f-init" class="panel mn"><div class="row"><div><label class="f" for="in-pre">Semanas de historia previa</label><input type="number" id="in-pre" min="0" max="26" step="1" value="6"></div>' +
-      '<div><label class="f" for="in-date">Fecha de la semana 0</label><input type="date" id="in-date" value="2045-01-23"></div>' +
-      '<div><label class="f" for="in-ed">Ed para cada cuenta nueva</label><input type="number" id="in-ed" min="0" step="1" value="2000"></div></div>' +
-      '<p class="hint">La historia previa se simula con el mismo motor, para que los gráficos y el noticiero arranquen con contexto.</p><div class="btns"><button class="btn red" type="submit"' + (S.busy ? ' disabled' : '') + '>Abrir la bolsa</button></div>' + (S.busy ? '<p class="hint">' + esc(S.busy) + '</p>' : '') + '</form>' +
+    const old = S.market && NC.isLegacy(S.market) ? S.market : null;
+    if (!S.me.owner) return old ? '<div class="gate"><h1 class="h1">La bolsa se está actualizando</h1><p>La Mano Negra tiene que reabrirla con las cuatro bolsas nuevas. Tu cuenta y tus títulos se mantienen.</p></div>'
+      : '<div class="gate"><h1 class="h1">La bolsa todavía no abrió</h1><p>La Mano Negra tiene que inicializar el mercado. Volvé en un rato.</p></div>';
+    const start = old && /^\d{4}-\d{2}-\d{2}$/.test(old.start || '') ? old.start : '2045-01-23';
+    const ed = old && old.cfg && old.cfg.startEd != null ? old.cfg.startEd : 2000;
+    return '<div class="gate" style="text-align:left"><h1 class="h1">' + (old ? 'Reabrir la bolsa con cuatro bolsas' : 'Abrir la bolsa de Night City') + '</h1>' +
+      (old ? '<p class="sub">La bolsa abierta (semana ' + old.week + ') usa el formato anterior de dos bolsas. Al reabrirla se generan semanas nuevas y se borran las anteriores; las cuentas conservan su Ed, sus títulos y sus movimientos.</p>' : '') +
+      '<p class="sub">Se cargan las 3 facciones de Arasaka y las 11 corpos del manual (págs. 267–282), repartidas en cuatro bolsas: Bolsa Arasaka, Bolsa Militech, Mercado Americano y Mercado Extranjero.</p>' +
+      '<form id="f-init" class="panel mn" novalidate><div class="row"><div><label class="f" for="in-pre">Semanas de historia previa (mínimo ' + NC.MIN_PRE + ')</label><input type="number" id="in-pre" min="' + NC.MIN_PRE + '" max="104" step="1" value="' + NC.MIN_PRE + '"></div>' +
+      '<div><label class="f" for="in-date">Fecha de la semana 0</label><input type="date" id="in-date" value="' + esc(start) + '"></div>' +
+      '<div><label class="f" for="in-ed">Ed para cada cuenta nueva</label><input type="number" id="in-ed" min="0" step="1" value="' + esc(ed) + '"></div></div>' +
+      '<p class="hint">La historia previa se simula con el mismo motor, para que los gráficos y el noticiero arranquen con contexto.</p><p class="err" id="in-err"></p><div class="btns"><button class="btn red" type="submit"' + (S.busy ? ' disabled' : '') + '>' + (old ? 'Reabrir la bolsa' : 'Abrir la bolsa') + '</button></div>' + (S.busy ? '<p class="hint">' + esc(S.busy) + '</p>' : '') + '</form>' +
       '<section class="panel"><h2 class="h3" style="margin-top:0">¿Tenés un respaldo?</h2><p class="sub">Si la base se vació o cambiaste de proyecto de Firebase, cargá el último respaldo descargado y la bolsa sigue donde estaba.</p>' + restoreHTML(true) + '</section></div>';
   }
   function viewLogin() {
@@ -680,7 +754,7 @@
     else if (S.mode === 'fatal') h = '<div class="gate"><h1 class="h1">No pudimos abrir la bolsa</h1><p>' + esc(S.err) + '</p><div class="btns" style="justify-content:center"><button class="btn red" data-act="reload">Reintentar</button></div></div>';
     else if (!S.mLoaded) h = '<div class="loading">' + (S.timeout ? 'La bolsa todavía no responde. Los datos pueden estar desactualizados o tardar en llegar.' : 'Conectando con la bolsa de Night City…') + '</div>';
     else if (S.err && !S.market) h = '<div class="gate"><h1 class="h1">No pudimos leer la bolsa</h1><p>' + esc(S.err) + '</p></div>';
-    else if (!S.market) h = viewInit();
+    else if (!S.market || NC.isLegacy(S.market)) h = viewInit();
     else {
       if (S.tab === 'mano-negra' && !S.me.owner) S.tab = 'mercado';
       h = S.tab === 'noticiero' ? viewNoticiero() : S.tab === 'cuenta' ? viewCuenta() : S.tab === 'historial' ? viewHistorial() : S.tab === 'ranking' ? viewRanking() : S.tab === 'mano-negra' ? (S.asPlayer ? '<div class="gate"><h1 class="h1">Estás viendo como jugador</h1><div class="btns" style="justify-content:center"><button class="btn yel" data-act="as-player">Volver a la Mano Negra</button></div></div>' : viewMano()) : viewMercado();
@@ -704,10 +778,22 @@
     d.hooks = nw.hooks; delete nw.hooks; d.news = nw;
     return d;
   }
+  async function writeOps(ops) {
+    if (S.db.batchWrite) return S.db.batchWrite(ops);
+    for (const o of ops) { if (o.op === 'delete') await ddel(o.path); else if (o.op === 'update') await dupd(o.path, o.data); else await dset(o.path, o.data); }
+  }
   async function initMarket(pre, start, startEd) {
+    pre = Math.max(NC.MIN_PRE, Math.min(104, Math.round(pre) || NC.MIN_PRE));
     S.busy = 'Abriendo la bolsa…'; render();
     try {
-      let st = NC.initialState({ start, cfg: { startEd } });
+      const old = S.market && NC.isLegacy(S.market) ? S.market : null;
+      if (old) {
+        const ops = [];
+        for (const coll of ['weeks', 'gm']) { const q = await S.db.collection(coll).get(); for (const dd of q.docs) ops.push({ op: 'delete', path: coll + '/' + dd.id }); }
+        if (ops.length) await writeOps(ops);
+        S.draft = null;
+      }
+      let st = NC.initialState({ start, cfg: Object.assign({}, old ? old.cfg : {}, { startEd }) });
       const rng = NC.makeRng();
       const docs = [];
       for (let i = 0; i < pre; i++) {
@@ -716,9 +802,38 @@
         docs.push([weekDocOf(d, r.undo), d.hooks]);
         st = r.state;
       }
-      for (const w of docs) { await dset('weeks/' + wid(w[0].n), w[0]); await dset('gm/' + wid(w[0].n), { n: w[0].n, hooks: w[1] || [] }); }
-      await dset('market/state', st);
+      const ops = [];
+      for (const w of docs) { ops.push({ op: 'set', path: 'weeks/' + wid(w[0].n), data: w[0] }); ops.push({ op: 'set', path: 'gm/' + wid(w[0].n), data: { n: w[0].n, hooks: w[1] || [] } }); }
+      ops.push({ op: 'set', path: 'market/state', data: st });
+      if (old) for (const id of Object.keys(S.accounts)) ops.push({ op: 'update', path: 'accounts/' + id, data: { vh: [[st.week, NC.totalValue(S.accounts[id], st)]] } });
+      await writeOps(ops);
       toast('La bolsa abrió en la semana ' + st.week + '.');
+    } catch (e) { toast(errMsg(e)); }
+    S.busy = ''; render();
+  }
+  async function fastForward(n) {
+    const m = S.market;
+    n = Math.max(1, Math.min(104, Math.round(n) || 0)); S.ffN = n;
+    if (!(await ask({ title: 'Adelantar ' + n + (n === 1 ? ' semana' : ' semanas'), text: 'Se tiran y se publican las semanas ' + (m.week + 1) + ' a ' + (m.week + n) + ', cada una con su noticiero. En el medio nadie opera: las carteras quedan como están y su valor se actualiza semana a semana.' + (S.draft ? ' El borrador actual se descarta.' : ''), ok: 'Adelantar' }))) return;
+    S.busy = 'Simulando ' + n + (n === 1 ? ' semana…' : ' semanas…'); render();
+    try {
+      clearTimeout(draftT);
+      let st = clone(m);
+      const rng = NC.makeRng(), ops = [], vh = {};
+      for (const id of Object.keys(S.accounts)) vh[id] = (S.accounts[id].vh || []).slice();
+      for (let i = 0; i < n; i++) {
+        const d = buildDraft(st, { rng }), r = NC.applyDraft(st, d);
+        ops.push({ op: 'set', path: 'weeks/' + wid(d.week), data: weekDocOf(d, r.undo) });
+        ops.push({ op: 'set', path: 'gm/' + wid(d.week), data: { n: d.week, hooks: d.hooks || [] } });
+        for (const id in vh) vh[id] = vh[id].filter(v => v[0] !== d.week).concat([[d.week, NC.totalValue(S.accounts[id], r.state)]]);
+        st = r.state;
+      }
+      ops.push({ op: 'set', path: 'market/state', data: st });
+      if (S.draft) ops.push({ op: 'delete', path: 'gm/draft' });
+      for (const id in vh) ops.push({ op: 'update', path: 'accounts/' + id, data: { vh: vh[id].slice(-260) } });
+      await writeOps(ops);
+      S.draft = null; S.draftDirty = false; S.market = normalizeMarket(st); selectWeek(st.week);
+      toast('Listo: la bolsa avanzó a la semana ' + st.week + '.');
     } catch (e) { toast(errMsg(e)); }
     S.busy = ''; render();
   }
@@ -754,14 +869,16 @@
   function onDraftInput(el) {
     const d = S.draft, m = S.market; if (!d) return;
     if (el.dataset.dx === 'R') {
-      const id = el.dataset.ex, x = d.ex[id], nr = parseNum(el.value) / 100;
+      const id = el.dataset.ex, x = d.ex[id];
+      let nr = parseNum(el.value) / 100;
       if (!isFinite(nr)) return;
+      nr = Math.max(NC.MIN_R, nr);
       const dR = nr - x.R; x.R = nr;
       for (const k in d.corps) {
         const c = m.corps[k], o = d.corps[k]; if (!c || o.manual) continue;
         let delta = 0;
         if (c.special === 'trauma') { if (c.ex === id && o.r < 0) delta = 0.4 * dR; }
-        else delta = c.ex === id ? (c.beta == null ? 1 : c.beta) * dR : (c.xb || 0) * dR;
+        else delta = c.ex === id ? (c.beta == null ? 1 : c.beta) * dR : (c.xb || 0) * dR / Math.max(1, NC.EX_IDS.length - 1);
         if (delta) o.r = Math.max(-0.75, o.r + delta);
       }
       NC.recalc(m, d); refreshDraftNumbers(el); d.numsEdited = true;
@@ -829,14 +946,14 @@
     S.busy = ''; render();
   }
   async function resetMarket() {
-    const r = await ask({ title: 'Reiniciar el mercado', text: 'Se borran todas las semanas y noticieros, y las corpos vuelven al catálogo del manual con 6 semanas de historia nueva.', ok: 'Reiniciar', danger: true, typed: 'REINICIAR', checkbox: 'Vaciar también todas las carteras (vuelven al Ed inicial)' });
+    const r = await ask({ title: 'Reiniciar el mercado', text: 'Se borran todas las semanas y noticieros, y las corpos vuelven al catálogo del manual con ' + NC.MIN_PRE + ' semanas de historia nueva.', ok: 'Reiniciar', danger: true, typed: 'REINICIAR', checkbox: 'Vaciar también todas las carteras (vuelven al Ed inicial)' });
     if (!r) return;
     S.busy = 'Reiniciando…'; render();
     try {
       const cfg = S.market.cfg;
       for (const coll of ['weeks', 'gm']) { const q = await S.db.collection(coll).get(); for (const dd of q.docs) await ddel(coll + '/' + dd.id); }
       S.draft = null;
-      await initMarket(6, '2045-01-23', Number(cfg.startEd) || 2000);
+      await initMarket(NC.MIN_PRE, S.market.start || '2045-01-23', Number(cfg.startEd) || 2000);
       if (r.cb) {
         const snap = await S.db.doc('market/state').get(); const st = snap.data();
         for (const id of Object.keys(S.accounts)) {
@@ -874,7 +991,7 @@
     if (!isFinite(beta)) beta = 1; if (!isFinite(xb)) xb = 0; if (!isFinite(idio)) idio = 0.07;
     const color = val('#cf-color');
     const c = Object.assign(isNew ? {} : m.corps[f.id], {
-      name, short, tk, ex: val('#cf-ex') === 'MIL' ? 'MIL' : 'ARA', sector: NC.SECTORS[val('#cf-sector')] ? val('#cf-sector') : 'otro', risk: risk || '',
+      name, short, tk, ex: NC.EX_IDS.includes(val('#cf-ex')) ? val('#cf-ex') : 'AME', sector: NC.SECTORS[val('#cf-sector')] ? val('#cf-sector') : 'otro', risk: risk || '',
       sede: val('#cf-sede'), jefe: val('#cf-jefe'), rostro: val('#cf-rostro'), emp: val('#cf-emp'), barrio: val('#cf-barrio'),
       prod: splitList(val('#cf-prod')), act: splitList(val('#cf-act')), rivx: splitList(val('#cf-rivx')),
       riv: $$('[data-riv]').filter(x => x.checked).map(x => x.dataset.riv), desc,
@@ -931,7 +1048,7 @@
     const id = S.editAcc, a = clone(S.accounts[id]), m = S.market; if (!a) return;
     const now = Date.now(), log = a.log || [];
     const ed = parseNum($('#ae-ed').value);
-    if (!isFinite(ed)) { toast('El Ed no es un número válido.'); return; }
+    if (!isFinite(ed) || ed < 0) { toast('El Ed tiene que ser un número de 0 para arriba.'); return; }
     const pos = a.pos || {};
     if (Math.abs(ed - (a.ed || 0)) > 0.004) log.unshift({ t: now, w: m.week, k: 'A', ed: NC.round2(ed - (a.ed || 0)), note: 'Ajuste de Ed', by: 'mn' });
     for (const inp of $$('[data-aq]')) {
@@ -1089,19 +1206,21 @@
         case 'wk-next': selectWeek(Math.min(S.market.week, (S.weekN || 0) + 1)); render(); break;
         case 'wk-open': selectWeek(Number(id)); location.hash = '#noticiero'; break;
         case 'hist-all': S.histAll = !S.histAll; render(); break;
+        case 'gran': S.gran = id === 'mes' ? 'mes' : 'sem'; try { localStorage.setItem('ncx-gran', S.gran); } catch (e) { } render(); break;
+        case 'ix-go': { const t = document.getElementById('bn-' + id); if (t) { ev.preventDefault(); t.scrollIntoView({ behavior: 'smooth', block: 'start' }); } break; }
         case 'as-player': S.asPlayer = !S.asPlayer; render(); break;
         case 'atab': S.adminTab = id; render(); break;
         case 'gen': await generate(); break;
         case 'draft-regen': if (await ask({ title: 'Reescribir el noticiero', text: 'Se rearman los textos con los números actuales del borrador. Se pierden los cambios de texto que hiciste a mano.', ok: 'Reescribir' })) { NC.recalc(S.market, S.draft); const nw = NC.News.compose(S.market, S.draft); S.draft.hooks = nw.hooks; delete nw.hooks; S.draft.news = nw; S.draft.numsEdited = false; draftChanged(); render(); } break;
         case 'draft-newtext': if (await ask({ title: 'Otra versión de los textos', text: 'Se sortean titulares nuevos con los mismos números. Se pierden los cambios de texto que hiciste a mano.', ok: 'Sortear de nuevo' })) { S.draft.newsSeed = Math.floor(Math.random() * 4294967296); NC.recalc(S.market, S.draft); const nw = NC.News.compose(S.market, S.draft); S.draft.hooks = nw.hooks; delete nw.hooks; S.draft.news = nw; S.draft.numsEdited = false; draftChanged(); render(); } break;
-        case 'draft-reroll': if (await ask({ title: 'Volver a tirar', text: 'Se descarta este borrador y se tira de nuevo el 1d60 de las dos bolsas.', ok: 'Tirar de nuevo' })) await saveNewDraft(buildDraft(S.market, {})); break;
+        case 'draft-reroll': if (await ask({ title: 'Volver a tirar', text: 'Se descarta este borrador y se tira de nuevo el 1d60 de las cuatro bolsas.', ok: 'Tirar de nuevo' })) await saveNewDraft(buildDraft(S.market, {})); break;
         case 'draft-discard': if (await ask({ title: 'Descartar el borrador', text: 'Se borra la tirada de esta semana sin publicarla.', ok: 'Descartar', danger: true })) { clearTimeout(draftT); S.draft = null; S.draftDirty = false; await ddel('gm/draft'); render(); } break;
         case 'publish': await publish(); break;
         case 'undo': await undoLast(); break;
         case 'reset': await resetMarket(); break;
         case 'acc-edit': S.editAcc = id; render(); setTimeout(() => { const e = $('#acc-ed'); if (e) e.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 0); break;
         case 'acc-close': S.editAcc = null; render(); break;
-        case 'corp-new': S.corpForm = { ex: 'MIL', sector: 'otro', risk: 'normal', p0: 50, barrio: NC.BARRIOS[0], riv: [], prod: [], act: [], rivx: [] }; S.sheet = null; render(); setTimeout(() => { const e = $('#corp-form'); if (e) e.scrollIntoView({ behavior: 'smooth' }); }, 0); break;
+        case 'corp-new': S.corpForm = { ex: 'AME', sector: 'otro', risk: 'normal', p0: 50, barrio: NC.BARRIOS[0], riv: [], prod: [], act: [], rivx: [] }; S.sheet = null; render(); setTimeout(() => { const e = $('#corp-form'); if (e) e.scrollIntoView({ behavior: 'smooth' }); }, 0); break;
         case 'corp-edit': S.corpForm = clone(S.market.corps[id]); S.sheet = null; S.tab = 'mano-negra'; S.adminTab = 'corpos'; if (location.hash !== '#mano-negra') location.hash = '#mano-negra'; render(); setTimeout(() => { const e = $('#corp-form'); if (e) e.scrollIntoView({ behavior: 'smooth' }); }, 0); break;
         case 'corp-cancel': S.corpForm = null; render(); break;
         case 'corp-noimg': keepCorpForm(); delete S.corpForm.img; delete S.corpForm.imgData; render(); break;
@@ -1169,9 +1288,14 @@
         const alias = ($('#al-in').value || '').trim().slice(0, 32);
         await dupd('accounts/' + S.me.id, { alias }); toast('Alias guardado.'); $('#al-in').blur();
       } else if (f.id === 'f-init') {
-        const pre = Math.max(0, Math.min(26, Math.round(parseNum($('#in-pre').value) || 0)));
+        const raw = Math.round(parseNum($('#in-pre').value));
+        if (!(raw >= NC.MIN_PRE)) { const e = $('#in-err'); if (e) e.textContent = 'La bolsa abre con al menos ' + NC.MIN_PRE + ' semanas de historia.'; return; }
+        const pre = Math.min(104, raw);
         const dt = /^\d{4}-\d{2}-\d{2}$/.test($('#in-date').value) ? $('#in-date').value : '2045-01-23';
         await initMarket(pre, dt, Math.max(0, Math.round(parseNum($('#in-ed').value) || 0)));
+      } else if (f.id === 'f-ff') {
+        if (S.busy) return;
+        await fastForward(parseNum($('#ff-n').value));
       } else if (f.id === 'f-cfg') await saveCfg();
       else if (f.id === 'f-corp') { keepCorpForm(); await saveCorp(); }
       else if (f.id === 'f-accedit') await saveAccEdit();

@@ -83,13 +83,15 @@
         onSnapshot: (next, err) => F.onSnapshot(c, q => next(snapQuery(q)), e => { if (err) err(wrap(e)); })
       };
     }
-    /* Escrituras en lote (restaurar un respaldo): hasta 400 operaciones por lote. */
+    /* Escrituras en lote (abrir, adelantar o restaurar la bolsa): hasta 400 operaciones por lote. */
     async function batchWrite(ops) {
       for (let i = 0; i < ops.length; i += 400) {
         const b = F.writeBatch(fs);
         for (const o of ops.slice(i, i + 400)) {
           const r = F.doc(fs, o.path);
-          if (o.op === 'delete') b.delete(r); else b.set(r, enc(o.data));
+          if (o.op === 'delete') b.delete(r);
+          else if (o.op === 'update') { const a = flat(o.data || {}, [], []); if (a.length) b.update(r, ...a); }
+          else b.set(r, enc(o.data));
         }
         await guard(b.commit());
       }
