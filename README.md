@@ -54,7 +54,7 @@ El plan gratis no hace copias automáticas. En *Mano Negra → Ajustes → Respa
 
 Agregá `?demo` a la dirección (por ejemplo `https://412302-sosa.github.io/bolsa-night-city/?demo`). El login es el mismo, pero los datos quedan solo en ese navegador.
 
-Para correrla en tu compu: `python3 -m http.server 8000` en esta carpeta y abrí `http://localhost:8000/?demo`.
+Para correrla en tu compu: `python3 -m http.server 8000` en esta carpeta y abrí `http://localhost:8000/?demo`. Con `?demo&lag=400` cada lectura y escritura tarda 400 ms, para ver los carteles de carga como con una conexión lenta.
 
 ## Archivos
 

@@ -84,7 +84,7 @@
       };
     }
     /* Escrituras en lote (abrir, adelantar o restaurar la bolsa): hasta 400 operaciones por lote. */
-    async function batchWrite(ops) {
+    async function batchWrite(ops, onProg) {
       for (let i = 0; i < ops.length; i += 400) {
         const b = F.writeBatch(fs);
         for (const o of ops.slice(i, i + 400)) {
@@ -94,6 +94,7 @@
           else b.set(r, enc(o.data));
         }
         await guard(b.commit());
+        if (onProg) onProg(Math.min(i + 400, ops.length), ops.length);
       }
     }
     return { doc: docRef, collection: collRef, batchWrite };

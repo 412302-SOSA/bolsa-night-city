@@ -44,8 +44,9 @@
   try { S.follow = localStorage.getItem('ncx-follow') || null; } catch (e) { }
 
   /* ================= base local (modo demo) ================= */
-  function MemoryDB(key) {
+  function MemoryDB(key, lag) {
     let data = {};
+    const pause = () => lag > 0 ? sleep(lag) : Promise.resolve();
     try { data = JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch (e) { data = {}; }
     const subs = new Set();
     const save = () => { try { localStorage.setItem(key, JSON.stringify(data)); } catch (e) { } };
@@ -57,10 +58,10 @@
     function docRef(p) {
       return {
         id: p.split('/').pop(), path: p,
-        get: async () => snap(p),
-        set: async v => { data[p] = clone(v); save(); setTimeout(notify, 0); },
-        update: async v => { if (!(p in data)) throw { code: 'invalid_argument', message: 'El documento no existe.' }; data[p] = merge(data[p], clone(v)); save(); setTimeout(notify, 0); },
-        delete: async () => { delete data[p]; save(); setTimeout(notify, 0); },
+        get: async () => { await pause(); return snap(p); },
+        set: async v => { await pause(); data[p] = clone(v); save(); setTimeout(notify, 0); },
+        update: async v => { await pause(); if (!(p in data)) throw { code: 'invalid_argument', message: 'El documento no existe.' }; data[p] = merge(data[p], clone(v)); save(); setTimeout(notify, 0); },
+        delete: async () => { await pause(); delete data[p]; save(); setTimeout(notify, 0); },
         onSnapshot: next => { const f = () => next(snap(p)); subs.add(f); setTimeout(f, 0); return () => subs.delete(f); },
         collection: c => collRef(p + '/' + c)
       };
@@ -79,7 +80,7 @@
         orderBy: (f, d) => collRef(c, Object.assign({}, o, { order: [f, d] })),
         limit: n => collRef(c, Object.assign({}, o, { limit: n })),
         where: () => collRef(c, o),
-        get: async () => run(),
+        get: async () => { await pause(); return run(); },
         onSnapshot: next => { const f = () => next(run()); subs.add(f); setTimeout(f, 0); return () => subs.delete(f); }
       };
     }
@@ -118,6 +119,59 @@
     const t = $('#toast');
     t.textContent = msg; t.classList.add('on');
     clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 4200);
+  }
+
+  /* ================= espera ================= */
+  /* Cartel de carga para todo lo que hay que esperar. Las esperas anidadas comparten el mismo cartel:
+     la de afuera pone el título y las de adentro pasan a ser el paso que se muestra debajo. */
+  const SPIN = '<span class="ld-c sm" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>';
+  const loadingHTML = t => '<div class="loading" role="status">' + SPIN + '<span>' + esc(t) + '</span></div>';
+  const LD = { n: 0, shown: false, t: null, since: 0, msg: '', step: '', off: [] };
+  const nextFrame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+  function ldPaint() {
+    const m = $('#ld-msg'), s = $('#ld-step');
+    if (m) m.textContent = LD.msg || 'Procesando…';
+    if (s) s.textContent = LD.step || '';
+  }
+  /* Mientras se espera, el resto de la página queda inerte: no se puede tocar ni tabular. */
+  function ldLock() {
+    if (LD.off.length) return;
+    const el = $('#loader');
+    for (const n of Array.from(document.body.children)) if (n !== el && n.id !== 'toast' && n.tagName !== 'SCRIPT' && !n.inert) { n.inert = true; LD.off.push(n); }
+  }
+  function ldRelease() { for (const n of LD.off) n.inert = false; LD.off = []; }
+  function ldShow() {
+    clearTimeout(LD.t); LD.t = null;
+    const el = $('#loader'); if (!el) return;
+    if (!LD.shown) { LD.shown = true; LD.since = Date.now(); el.hidden = false; }
+    ldLock(); ldPaint();
+  }
+  function ldHide() {
+    if (LD.n > 0 || !LD.shown) return;
+    LD.shown = false;
+    const el = $('#loader'); if (el) el.hidden = true;
+  }
+  function step(t) { LD.step = t || ''; if (LD.shown) ldPaint(); }
+  const prog = label => (k, n) => step(label + ': ' + k + ' de ' + n);
+  /* quick: para operaciones cortas (guardar, operar). El cartel aparece recién si tarda más de 250 ms. */
+  async function busy(msg, fn, quick) {
+    const outer = LD.n === 0, prev = { msg: LD.msg, step: LD.step };
+    LD.n++;
+    if (outer) { LD.msg = msg; LD.step = ''; S.busy = msg; } else LD.step = msg;
+    if (LD.shown) { ldLock(); ldPaint(); }
+    else if (quick) { if (!LD.t) LD.t = setTimeout(ldShow, 250); }
+    else { ldShow(); await nextFrame(); }
+    try { return await fn(); }
+    finally {
+      LD.n--;
+      if (LD.n > 0) { LD.msg = prev.msg; LD.step = prev.step; if (LD.shown) ldPaint(); }
+      else {
+        S.busy = ''; LD.msg = ''; LD.step = '';
+        clearTimeout(LD.t); LD.t = null;
+        ldRelease();   // se libera ya, para que el foco vuelva a donde corresponde
+        if (LD.shown) setTimeout(ldHide, Math.max(0, 400 - (Date.now() - LD.since)));   // el cartel queda al menos 400 ms, sin parpadeos
+      }
+    }
   }
 
   /* ================= consultas ================= */
@@ -379,7 +433,7 @@
       '<select id="wk-sel" aria-label="Elegir semana">' + Array.from({ length: m.week }, (_, i) => m.week - i).map(w => '<option value="' + w + '"' + (w === n ? ' selected' : '') + '>Semana ' + w + ' · ' + esc(NC.fechaCorta(NC.weekDate(m.start, w))) + '</option>').join('') + '</select>' +
       '<button class="btn sm" data-act="wk-next" ' + (n >= m.week ? 'disabled' : '') + ' aria-label="Semana siguiente">›</button></div>';
     const d = S.weekDoc;
-    if (!S.weekLoaded) return nav + '<div class="loading">Sintonizando N54…</div>';
+    if (!S.weekLoaded) return nav + loadingHTML('Sintonizando N54…');
     if (!d) return nav + '<div class="empty">No se encontró el noticiero de esta semana.</div>';
     const nw = d.news || {};
     let h = nav + '<article class="news"><div class="onair"><span class="live">EN VIVO</span>N54 · Bolsa al Rojo Vivo · con ' + esc(NC.News.ANCLA) + '</div>';
@@ -691,7 +745,7 @@
     h += '<section class="panel"><h2 class="h3" style="margin-top:0">Respaldo</h2><p class="sub">El plan gratis de Firebase no guarda copias automáticas. Descargá un respaldo después de cada sesión: incluye el mercado, los noticieros, los ganchos y todas las cuentas.</p>' + restoreHTML() + '</section>';
     h += '<section class="panel"><h2 class="h3" style="margin-top:0;color:var(--down)">Zona peligrosa</h2>';
     h += '<p class="sub">Deshacer devuelve índices y precios a la semana anterior y borra su noticiero. Las operaciones que hicieron los jugadores se mantienen.</p><div class="btns"><button class="btn danger" data-act="undo"' + (m.week ? '' : ' disabled') + '>Deshacer la semana ' + m.week + '</button></div>';
-    h += '<p class="sub" style="margin-top:14px">Reiniciar vuelve a cargar las corpos del manual, borra todas las semanas y arranca un mercado nuevo con ' + NC.MIN_PRE + ' semanas de historia.</p><div class="btns"><button class="btn danger" data-act="reset">Reiniciar el mercado…</button></div></section>';
+    h += '<p class="sub" style="margin-top:14px">Reiniciar vuelve a cargar las corpos del manual, borra todas las semanas y arranca un mercado nuevo con ' + NC.MIN_PRE + ' semanas de historia. Los ajustes se mantienen.</p><div class="btns"><button class="btn danger" data-act="reset">Reiniciar el mercado…</button></div></section>';
     return h;
   }
   function rulesPanel() {
@@ -709,7 +763,7 @@
   function restoreHTML(noBackup) {
     return '<div class="btns">' + (noBackup ? '' : '<button class="btn" data-act="backup"' + (S.busy ? ' disabled' : '') + '>Descargar respaldo</button>') +
       '<label class="btn ghost" for="rs-file">Restaurar un respaldo…</label><input type="file" id="rs-file" accept="application/json,.json" hidden></div>' +
-      (S.busy ? '<p class="hint">' + esc(S.busy) + '</p>' : '');
+      '';
   }
   function viewInit() {
     const old = S.market && NC.isLegacy(S.market) ? S.market : null;
@@ -749,10 +803,10 @@
     renderChrome();
     const main = $('#main');
     let h;
-    if (S.mode === 'loading') h = '<div class="loading">' + (S.timeout ? 'La bolsa todavía no responde. Puede ser la conexión: los datos van a aparecer apenas llegue la señal.' : 'Conectando con la bolsa de Night City…') + '</div>';
+    if (S.mode === 'loading') h = loadingHTML(S.timeout ? 'La bolsa todavía no responde. Puede ser la conexión: los datos van a aparecer apenas llegue la señal.' : 'Conectando con la bolsa de Night City…');
     else if (S.mode === 'login') h = viewLogin();
     else if (S.mode === 'fatal') h = '<div class="gate"><h1 class="h1">No pudimos abrir la bolsa</h1><p>' + esc(S.err) + '</p><div class="btns" style="justify-content:center"><button class="btn red" data-act="reload">Reintentar</button></div></div>';
-    else if (!S.mLoaded) h = '<div class="loading">' + (S.timeout ? 'La bolsa todavía no responde. Los datos pueden estar desactualizados o tardar en llegar.' : 'Conectando con la bolsa de Night City…') + '</div>';
+    else if (!S.mLoaded) h = loadingHTML(S.timeout ? 'La bolsa todavía no responde. Los datos pueden estar desactualizados o tardar en llegar.' : 'Conectando con la bolsa de Night City…');
     else if (S.err && !S.market) h = '<div class="gate"><h1 class="h1">No pudimos leer la bolsa</h1><p>' + esc(S.err) + '</p></div>';
     else if (!S.market || NC.isLegacy(S.market)) h = viewInit();
     else {
@@ -778,64 +832,82 @@
     d.hooks = nw.hooks; delete nw.hooks; d.news = nw;
     return d;
   }
-  async function writeOps(ops) {
-    if (S.db.batchWrite) return S.db.batchWrite(ops);
-    for (const o of ops) { if (o.op === 'delete') await ddel(o.path); else if (o.op === 'update') await dupd(o.path, o.data); else await dset(o.path, o.data); }
+  async function writeOps(ops, onProg) {
+    if (S.db.batchWrite) return S.db.batchWrite(ops, onProg);
+    for (let i = 0; i < ops.length; i++) {
+      const o = ops[i];
+      if (o.op === 'delete') await ddel(o.path); else if (o.op === 'update') await dupd(o.path, o.data); else await dset(o.path, o.data);
+      if (onProg && ((i + 1) % 5 === 0 || i + 1 === ops.length)) onProg(i + 1, ops.length);
+    }
+  }
+  /* Arma un mercado nuevo con «pre» semanas simuladas. o.wipe borra antes semanas y noticieros;
+     o.resetVh reinicia el historial de valor de las cuentas. Tira error si algo falla. */
+  async function openMarket(pre, start, startEd, o) {
+    o = o || {};
+    pre = Math.max(NC.MIN_PRE, Math.min(104, Math.round(pre) || NC.MIN_PRE));
+    if (o.wipe) {
+      step('Borrando semanas y noticieros…');
+      const del = [];
+      for (const coll of ['weeks', 'gm']) { const q = await S.db.collection(coll).get(); for (const dd of q.docs) del.push({ op: 'delete', path: coll + '/' + dd.id }); }
+      if (del.length) await writeOps(del, prog('Borrando semanas y noticieros'));
+      S.draft = null; S.draftDirty = false;
+    }
+    let st = NC.initialState({ start, cfg: Object.assign({}, o.cfg || {}, { startEd }) });
+    const rng = NC.makeRng();
+    const docs = [];
+    for (let i = 0; i < pre; i++) {
+      if (i % 4 === 0) { step('Simulando la historia: semana ' + (i + 1) + ' de ' + pre); await nextFrame(); }
+      const d = buildDraft(st, { rng });
+      const r = NC.applyDraft(st, d);
+      docs.push([weekDocOf(d, r.undo), d.hooks]);
+      st = r.state;
+    }
+    const ops = [];
+    for (const w of docs) { ops.push({ op: 'set', path: 'weeks/' + wid(w[0].n), data: w[0] }); ops.push({ op: 'set', path: 'gm/' + wid(w[0].n), data: { n: w[0].n, hooks: w[1] || [] } }); }
+    ops.push({ op: 'set', path: 'market/state', data: st });
+    if (o.resetVh) for (const id of Object.keys(S.accounts)) ops.push({ op: 'update', path: 'accounts/' + id, data: { vh: [[st.week, NC.totalValue(S.accounts[id], st)]] } });
+    step('Guardando ' + ops.length + ' documentos…');
+    await writeOps(ops, prog('Guardando'));
+    return st;
   }
   async function initMarket(pre, start, startEd) {
-    pre = Math.max(NC.MIN_PRE, Math.min(104, Math.round(pre) || NC.MIN_PRE));
-    S.busy = 'Abriendo la bolsa…'; render();
-    try {
-      const old = S.market && NC.isLegacy(S.market) ? S.market : null;
-      if (old) {
-        const ops = [];
-        for (const coll of ['weeks', 'gm']) { const q = await S.db.collection(coll).get(); for (const dd of q.docs) ops.push({ op: 'delete', path: coll + '/' + dd.id }); }
-        if (ops.length) await writeOps(ops);
-        S.draft = null;
-      }
-      let st = NC.initialState({ start, cfg: Object.assign({}, old ? old.cfg : {}, { startEd }) });
-      const rng = NC.makeRng();
-      const docs = [];
-      for (let i = 0; i < pre; i++) {
-        const d = buildDraft(st, { rng });
-        const r = NC.applyDraft(st, d);
-        docs.push([weekDocOf(d, r.undo), d.hooks]);
-        st = r.state;
-      }
-      const ops = [];
-      for (const w of docs) { ops.push({ op: 'set', path: 'weeks/' + wid(w[0].n), data: w[0] }); ops.push({ op: 'set', path: 'gm/' + wid(w[0].n), data: { n: w[0].n, hooks: w[1] || [] } }); }
-      ops.push({ op: 'set', path: 'market/state', data: st });
-      if (old) for (const id of Object.keys(S.accounts)) ops.push({ op: 'update', path: 'accounts/' + id, data: { vh: [[st.week, NC.totalValue(S.accounts[id], st)]] } });
-      await writeOps(ops);
-      toast('La bolsa abrió en la semana ' + st.week + '.');
-    } catch (e) { toast(errMsg(e)); }
-    S.busy = ''; render();
+    const old = S.market && NC.isLegacy(S.market) ? S.market : null;
+    await busy(old ? 'Reabriendo la bolsa…' : 'Abriendo la bolsa…', async () => {
+      try {
+        const st = await openMarket(pre, start, startEd, { cfg: old ? old.cfg : {}, wipe: !!old, resetVh: !!old });
+        toast('La bolsa abrió en la semana ' + st.week + '.');
+      } catch (e) { toast(errMsg(e)); }
+    });
+    render();
   }
   async function fastForward(n) {
     const m = S.market;
     n = Math.max(1, Math.min(104, Math.round(n) || 0)); S.ffN = n;
     if (!(await ask({ title: 'Adelantar ' + n + (n === 1 ? ' semana' : ' semanas'), text: 'Se tiran y se publican las semanas ' + (m.week + 1) + ' a ' + (m.week + n) + ', cada una con su noticiero. En el medio nadie opera: las carteras quedan como están y su valor se actualiza semana a semana.' + (S.draft ? ' El borrador actual se descarta.' : ''), ok: 'Adelantar' }))) return;
-    S.busy = 'Simulando ' + n + (n === 1 ? ' semana…' : ' semanas…'); render();
-    try {
-      clearTimeout(draftT);
-      let st = clone(m);
-      const rng = NC.makeRng(), ops = [], vh = {};
-      for (const id of Object.keys(S.accounts)) vh[id] = (S.accounts[id].vh || []).slice();
-      for (let i = 0; i < n; i++) {
-        const d = buildDraft(st, { rng }), r = NC.applyDraft(st, d);
-        ops.push({ op: 'set', path: 'weeks/' + wid(d.week), data: weekDocOf(d, r.undo) });
-        ops.push({ op: 'set', path: 'gm/' + wid(d.week), data: { n: d.week, hooks: d.hooks || [] } });
-        for (const id in vh) vh[id] = vh[id].filter(v => v[0] !== d.week).concat([[d.week, NC.totalValue(S.accounts[id], r.state)]]);
-        st = r.state;
-      }
-      ops.push({ op: 'set', path: 'market/state', data: st });
-      if (S.draft) ops.push({ op: 'delete', path: 'gm/draft' });
-      for (const id in vh) ops.push({ op: 'update', path: 'accounts/' + id, data: { vh: vh[id].slice(-260) } });
-      await writeOps(ops);
-      S.draft = null; S.draftDirty = false; S.market = normalizeMarket(st); selectWeek(st.week);
-      toast('Listo: la bolsa avanzó a la semana ' + st.week + '.');
-    } catch (e) { toast(errMsg(e)); }
-    S.busy = ''; render();
+    clearTimeout(draftT);
+    await busy('Adelantando ' + n + (n === 1 ? ' semana…' : ' semanas…'), async () => {
+      try {
+        let st = clone(m);
+        const rng = NC.makeRng(), ops = [], vh = {};
+        for (const id of Object.keys(S.accounts)) vh[id] = (S.accounts[id].vh || []).slice();
+        for (let i = 0; i < n; i++) {
+          if (i % 4 === 0) { step('Simulando la semana ' + (m.week + i + 1) + ' (' + (i + 1) + ' de ' + n + ')'); await nextFrame(); }
+          const d = buildDraft(st, { rng }), r = NC.applyDraft(st, d);
+          ops.push({ op: 'set', path: 'weeks/' + wid(d.week), data: weekDocOf(d, r.undo) });
+          ops.push({ op: 'set', path: 'gm/' + wid(d.week), data: { n: d.week, hooks: d.hooks || [] } });
+          for (const id in vh) vh[id] = vh[id].filter(v => v[0] !== d.week).concat([[d.week, NC.totalValue(S.accounts[id], r.state)]]);
+          st = r.state;
+        }
+        ops.push({ op: 'set', path: 'market/state', data: st });
+        if (S.draft) ops.push({ op: 'delete', path: 'gm/draft' });
+        for (const id in vh) ops.push({ op: 'update', path: 'accounts/' + id, data: { vh: vh[id].slice(-260) } });
+        step('Guardando ' + ops.length + ' documentos…');
+        await writeOps(ops, prog('Guardando'));
+        S.draft = null; S.draftDirty = false; S.market = normalizeMarket(st); selectWeek(st.week);
+        toast('Listo: la bolsa avanzó a la semana ' + st.week + '.');
+      } catch (e) { toast(errMsg(e)); }
+    });
+    render();
   }
   async function generate() {
     const m = S.market, force = {}, extra = {};
@@ -847,9 +919,10 @@
     await saveNewDraft(buildDraft(m, { force, extra }));
   }
   async function saveNewDraft(d) {
-    S.busy = 'Guardando el borrador…'; render();
-    try { S.draft = d; S.draftDirty = false; await dset('gm/draft', clone(d)); } catch (e) { toast(errMsg(e)); }
-    S.busy = ''; render();
+    await busy('Guardando el borrador…', async () => {
+      try { S.draft = d; S.draftDirty = false; await dset('gm/draft', clone(d)); } catch (e) { toast(errMsg(e)); }
+    }, true);
+    render();
   }
   let draftT = null;
   function draftChanged() {
@@ -906,63 +979,72 @@
     if (!d || d.week !== m.week + 1) { toast('El borrador no corresponde a la semana siguiente.'); return; }
     clearTimeout(draftT);
     if (!(await ask({ title: 'Publicar la semana ' + d.week, text: 'Los precios cambian para todos y el noticiero queda a la vista de la mesa.' + (d.numsEdited ? ' Ojo: cambiaste porcentajes y los textos todavía mencionan los números de la tirada original. Si querés, cancelá y tocá «Reescribir con los números nuevos».' : ''), ok: 'Publicar' }))) return;
-    S.busy = 'Publicando la semana ' + d.week + '…'; render();
-    try {
-      NC.recalc(m, d);
-      const r = NC.applyDraft(m, d);
-      await dset('weeks/' + wid(d.week), weekDocOf(d, r.undo));
-      await dset('gm/' + wid(d.week), { n: d.week, hooks: d.hooks || [] });
-      await dset('market/state', r.state);
-      for (const id of Object.keys(S.accounts)) {
-        const a = S.accounts[id];
-        const vh = (a.vh || []).filter(v => v[0] !== d.week).concat([[d.week, NC.totalValue(a, r.state)]]).slice(-260);
-        try { await dupd('accounts/' + id, { vh }); } catch (e) { }
-      }
-      await ddel('gm/draft');
-      S.draft = null; S.draftDirty = false;
-      S.market = normalizeMarket(r.state);
-      selectWeek(d.week);
-      toast('Semana ' + d.week + ' publicada.');
-    } catch (e) { toast(errMsg(e)); }
-    S.busy = ''; render();
+    await busy('Publicando la semana ' + d.week + '…', async () => {
+      try {
+        NC.recalc(m, d);
+        const r = NC.applyDraft(m, d);
+        step('Guardando el noticiero…');
+        await dset('weeks/' + wid(d.week), weekDocOf(d, r.undo));
+        await dset('gm/' + wid(d.week), { n: d.week, hooks: d.hooks || [] });
+        step('Actualizando los precios…');
+        await dset('market/state', r.state);
+        const ids = Object.keys(S.accounts);
+        for (let i = 0; i < ids.length; i++) {
+          const id = ids[i], a = S.accounts[id];
+          step('Actualizando carteras: ' + (i + 1) + ' de ' + ids.length);
+          const vh = (a.vh || []).filter(v => v[0] !== d.week).concat([[d.week, NC.totalValue(a, r.state)]]).slice(-260);
+          try { await dupd('accounts/' + id, { vh }); } catch (e) { }
+        }
+        await ddel('gm/draft');
+        S.draft = null; S.draftDirty = false;
+        S.market = normalizeMarket(r.state);
+        selectWeek(d.week);
+        toast('Semana ' + d.week + ' publicada.');
+      } catch (e) { toast(errMsg(e)); }
+    });
+    render();
   }
   async function undoLast() {
     const m = S.market; if (!m.week) return;
     if (!(await ask({ title: 'Deshacer la semana ' + m.week, text: 'Los índices y precios vuelven a la semana ' + (m.week - 1) + ' y se borra el noticiero. Las operaciones de los jugadores no se tocan.', ok: 'Deshacer', danger: true }))) return;
-    S.busy = 'Deshaciendo…'; render();
-    try {
-      const snap = await S.db.doc('weeks/' + wid(m.week)).get();
-      const undo = snap.exists ? snap.data().undo : null;
-      const ns = NC.undoWeek(m, undo);
-      await dset('market/state', ns);
-      await ddel('weeks/' + wid(m.week)); await ddel('gm/' + wid(m.week));
-      for (const id of Object.keys(S.accounts)) {
-        const a = S.accounts[id]; if (!(a.vh || []).some(v => v[0] === m.week)) continue;
-        try { await dupd('accounts/' + id, { vh: a.vh.filter(v => v[0] !== m.week) }); } catch (e) { }
-      }
-      S.market = normalizeMarket(ns); selectWeek(ns.week);
-      toast('Semana ' + m.week + ' deshecha.');
-    } catch (e) { toast(errMsg(e)); }
-    S.busy = ''; render();
+    await busy('Deshaciendo la semana ' + m.week + '…', async () => {
+      try {
+        const snap = await S.db.doc('weeks/' + wid(m.week)).get();
+        const undo = snap.exists ? snap.data().undo : null;
+        const ns = NC.undoWeek(m, undo);
+        await dset('market/state', ns);
+        await ddel('weeks/' + wid(m.week)); await ddel('gm/' + wid(m.week));
+        for (const id of Object.keys(S.accounts)) {
+          const a = S.accounts[id]; if (!(a.vh || []).some(v => v[0] === m.week)) continue;
+          try { await dupd('accounts/' + id, { vh: a.vh.filter(v => v[0] !== m.week) }); } catch (e) { }
+        }
+        S.market = normalizeMarket(ns); selectWeek(ns.week);
+        toast('Semana ' + m.week + ' deshecha.');
+      } catch (e) { toast(errMsg(e)); }
+    });
+    render();
   }
   async function resetMarket() {
-    const r = await ask({ title: 'Reiniciar el mercado', text: 'Se borran todas las semanas y noticieros, y las corpos vuelven al catálogo del manual con ' + NC.MIN_PRE + ' semanas de historia nueva.', ok: 'Reiniciar', danger: true, typed: 'REINICIAR', checkbox: 'Vaciar también todas las carteras (vuelven al Ed inicial)' });
+    const r = await ask({ title: 'Reiniciar el mercado', text: 'Se borran todas las semanas y noticieros, y las corpos vuelven al catálogo del manual con ' + NC.MIN_PRE + ' semanas de historia nueva. Los ajustes se mantienen.', ok: 'Reiniciar', danger: true, typed: 'REINICIAR', checkbox: 'Vaciar también todas las carteras (vuelven al Ed inicial)' });
     if (!r) return;
-    S.busy = 'Reiniciando…'; render();
-    try {
-      const cfg = S.market.cfg;
-      for (const coll of ['weeks', 'gm']) { const q = await S.db.collection(coll).get(); for (const dd of q.docs) await ddel(coll + '/' + dd.id); }
-      S.draft = null;
-      await initMarket(NC.MIN_PRE, S.market.start || '2045-01-23', Number(cfg.startEd) || 2000);
-      if (r.cb) {
-        const snap = await S.db.doc('market/state').get(); const st = snap.data();
-        for (const id of Object.keys(S.accounts)) {
-          const a = S.accounts[id], ed = Number(st.cfg.startEd) || 0;
-          await dset('accounts/' + id, { owner: a.owner || null, alias: a.alias || '', kind: a.kind || (a.owner ? 'jugador' : 'manual'), created: a.created || Date.now(), ed, pos: {}, log: [{ t: Date.now(), w: st.week, k: 'R', ed, note: 'Reinicio del mercado' }], vh: [[st.week, ed]] });
+    clearTimeout(draftT);
+    await busy('Reiniciando el mercado…', async () => {
+      try {
+        const m = S.market, cfg = clone(m.cfg || {});
+        const start = /^(19|2\d)\d{2}-\d{2}-\d{2}$/.test(m.start || '') ? m.start : '2045-01-23';
+        const st = await openMarket(NC.MIN_PRE, start, Number(cfg.startEd) || 2000, { cfg, wipe: true, resetVh: !r.cb });
+        if (r.cb) {
+          const ed = Number(st.cfg.startEd) || 0, ops = [];
+          for (const id of Object.keys(S.accounts)) {
+            const a = S.accounts[id];
+            ops.push({ op: 'set', path: 'accounts/' + id, data: { owner: a.owner || null, alias: a.alias || '', kind: a.kind || (a.owner ? 'jugador' : 'manual'), created: a.created || Date.now(), ed, pos: {}, log: [{ t: Date.now(), w: st.week, k: 'R', ed, note: 'Reinicio del mercado' }], vh: [[st.week, ed]] } });
+          }
+          if (ops.length) await writeOps(ops, prog('Vaciando carteras'));
         }
-      }
-    } catch (e) { toast(errMsg(e)); }
-    S.busy = ''; render();
+        toast('Mercado reiniciado: arranca en la semana ' + st.week + '.');
+      } catch (e) { toast(errMsg(e)); }
+    });
+    render();
   }
   async function saveCfg() {
     const m = clone(S.market), c = m.cfg;
@@ -973,7 +1055,9 @@
     c.drift = Math.max(-5, Math.min(5, Math.round(num('#cg-drift', c.drift))));
     c.open = $('#cg-open').checked; c.contagion = $('#cg-cont').checked; c.showPhase = $('#cg-phase').checked;
     const dt = $('#cg-date').value; if (/^\d{4}-\d{2}-\d{2}$/.test(dt)) m.start = dt;
-    try { await dset('market/state', m); S.market = normalizeMarket(m); toast('Ajustes guardados.'); } catch (e) { toast(errMsg(e)); }
+    await busy('Guardando los ajustes…', async () => {
+      try { await dset('market/state', m); S.market = normalizeMarket(m); toast('Ajustes guardados.'); } catch (e) { toast(errMsg(e)); }
+    }, true);
     render();
   }
   function splitList(v) { return String(v || '').split(',').map(s => s.trim()).filter(Boolean).slice(0, 8); }
@@ -1007,9 +1091,10 @@
       Object.assign(c, { id, p0: NC.round2(p0), price: NC.round2(p0), hist: [NC.round2(p0)], listed: m.week, custom: true });
       m.corps[id] = c; m.order.push(id);
     }
-    S.busy = 'Guardando…'; render();
-    try { await dset('market/state', m); S.market = normalizeMarket(m); S.corpForm = null; toast(isNew ? short + ' empieza a cotizar.' : 'Cambios guardados.'); } catch (e) { toast(errMsg(e)); }
-    S.busy = ''; render();
+    await busy('Guardando la corpo…', async () => {
+      try { await dset('market/state', m); S.market = normalizeMarket(m); S.corpForm = null; toast(isNew ? short + ' empieza a cotizar.' : 'Cambios guardados.'); } catch (e) { toast(errMsg(e)); }
+    }, true);
+    render();
   }
   async function handleImage(file) {
     const msg = t => { const e = $('#cf-imgmsg'); if (e) e.textContent = t; };
@@ -1017,13 +1102,15 @@
     if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) return msg('Usá una imagen PNG, JPG, WEBP o GIF.');
     if (file.size > 20 * 1048576) return msg('La imagen es demasiado grande.');
     msg('Procesando imagen…');
-    try {
-      const blob = await shrink(file, 112);
-      const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
-      if (data.length > 120000) return msg('La imagen quedó demasiado pesada aun achicada. Probá con otra más simple.');
-      S.corpForm.imgData = data; delete S.corpForm.img;
-      keepCorpForm(); render(); toast('Imagen cargada. Guardá la corpo para aplicarla.');
-    } catch (e) { msg(e && e.code ? errMsg(e) : 'No se pudo procesar la imagen.'); }
+    await busy('Procesando la imagen…', async () => {
+      try {
+        const blob = await shrink(file, 112);
+        const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
+        if (data.length > 120000) return msg('La imagen quedó demasiado pesada aun achicada. Probá con otra más simple.');
+        S.corpForm.imgData = data; delete S.corpForm.img;
+        keepCorpForm(); render(); toast('Imagen cargada. Guardá la corpo para aplicarla.');
+      } catch (e) { msg(e && e.code ? errMsg(e) : 'No se pudo procesar la imagen.'); }
+    }, true);
   }
   function shrink(file, max) {
     return new Promise((res, rej) => {
@@ -1059,7 +1146,10 @@
       p.q = nq; pos[k] = p;
       log.unshift({ t: now, w: m.week, k: 'A', id: k, q: nq - oq, p: price, note: 'Ajuste de títulos', by: 'mn' });
     }
-    try { await dupd('accounts/' + id, { ed: NC.round2(ed), pos, log: log.slice(0, 80), alias: ($('#ae-alias').value || '').trim().slice(0, 32) }); toast('Cuenta actualizada.'); } catch (e) { toast(errMsg(e)); }
+    const alias = ($('#ae-alias').value || '').trim().slice(0, 32);
+    await busy('Guardando la cuenta…', async () => {
+      try { await dupd('accounts/' + id, { ed: NC.round2(ed), pos, log: log.slice(0, 80), alias }); toast('Cuenta actualizada.'); } catch (e) { toast(errMsg(e)); }
+    }, true);
   }
   function newAccount(owner, alias, ed, note) {
     const w = S.market ? S.market.week : 0;
@@ -1068,24 +1158,26 @@
 
   /* ================= respaldo ================= */
   const COLLS = ['market', 'weeks', 'gm', 'accounts'];
+  const COLL_NAMES = { market: 'el mercado', weeks: 'las semanas', gm: 'los ganchos', accounts: 'las cuentas' };
   async function readAll() {
     const docs = {};
-    for (const c of COLLS) { const q = await S.db.collection(c).get(); for (const d of q.docs) docs[c + '/' + d.id] = d.data(); }
+    for (const c of COLLS) { step('Leyendo ' + COLL_NAMES[c] + '…'); const q = await S.db.collection(c).get(); for (const d of q.docs) docs[c + '/' + d.id] = d.data(); }
     return docs;
   }
   async function exportBackup() {
-    S.busy = 'Armando el respaldo…'; render();
-    try {
-      const docs = await readAll(), w = S.market ? S.market.week : 0;
-      const blob = new Blob([JSON.stringify({ app: 'bolsa-night-city', v: 1, at: new Date().toISOString(), week: w, docs })], { type: 'application/json' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = 'bolsa-night-city-semana-' + w + '-' + new Date().toISOString().slice(0, 10) + '.json';
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-      toast('Respaldo descargado: ' + Object.keys(docs).length + ' documentos.');
-    } catch (e) { toast(errMsg(e)); }
-    S.busy = ''; render();
+    await busy('Armando el respaldo…', async () => {
+      try {
+        const docs = await readAll(), w = S.market ? S.market.week : 0;
+        const blob = new Blob([JSON.stringify({ app: 'bolsa-night-city', v: 1, at: new Date().toISOString(), week: w, docs })], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'bolsa-night-city-semana-' + w + '-' + new Date().toISOString().slice(0, 10) + '.json';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        toast('Respaldo descargado: ' + Object.keys(docs).length + ' documentos.');
+      } catch (e) { toast(errMsg(e)); }
+    });
+    render();
   }
   async function restoreBackup(file) {
     if (!file) return;
@@ -1096,18 +1188,19 @@
     if (!paths.length || !docs['market/state']) { toast('Ese archivo no es un respaldo de la bolsa.'); return; }
     const when = data.at ? new Date(data.at).toLocaleString('es-AR') : 'fecha desconocida';
     if (!(await ask({ title: 'Restaurar el respaldo', text: 'Respaldo del ' + when + ', semana ' + (data.week != null ? data.week : '?') + ', con ' + paths.length + ' documentos. Todo lo que hay ahora en la base (mercado, noticieros, borrador y cuentas) se reemplaza por el respaldo.', ok: 'Restaurar', danger: true, typed: 'RESTAURAR' }))) return;
-    S.busy = 'Restaurando…'; render();
-    try {
-      clearTimeout(draftT);
-      const cur = await readAll();
-      const ops = Object.keys(cur).filter(p => !paths.includes(p)).map(p => ({ op: 'delete', path: p }))
-        .concat(paths.map(p => ({ op: 'set', path: p, data: docs[p] })));
-      if (S.db.batchWrite) await S.db.batchWrite(ops);
-      else for (const o of ops) { if (o.op === 'delete') await ddel(o.path); else await dset(o.path, o.data); }
-      S.draft = null; S.draftDirty = false;
-      toast('Respaldo restaurado: semana ' + (docs['market/state'].week || 0) + '.');
-    } catch (e) { toast(errMsg(e)); }
-    S.busy = ''; render();
+    await busy('Restaurando el respaldo…', async () => {
+      try {
+        clearTimeout(draftT);
+        const cur = await readAll();
+        const ops = Object.keys(cur).filter(p => !paths.includes(p)).map(p => ({ op: 'delete', path: p }))
+          .concat(paths.map(p => ({ op: 'set', path: p, data: docs[p] })));
+        step('Escribiendo ' + ops.length + ' documentos…');
+        await writeOps(ops, prog('Escribiendo'));
+        S.draft = null; S.draftDirty = false;
+        toast('Respaldo restaurado: semana ' + (docs['market/state'].week || 0) + '.');
+      } catch (e) { toast(errMsg(e)); }
+    });
+    render();
   }
 
   /* ================= usuarios y sesión ================= */
@@ -1196,10 +1289,11 @@
         case 'tf-go': {
           const aId = myAccId(); if (!aId) break;
           S.tf.q = ($('#tf-q') || {}).value || S.tf.q;
-          S.busy = 'Ejecutando…';
-          try { const msg = await doTrade(aId, id, S.tf.side, Math.floor(parseNum(S.tf.q))); S.tf.err = ''; toast(msg); }
-          catch (e) { S.tf.err = e && e.code ? errMsg(e) : (e && e.message) || 'No se pudo operar.'; }
-          S.busy = ''; renderSheet(); mountCharts(); break;
+          await busy(S.tf.side === 'C' ? 'Comprando…' : 'Vendiendo…', async () => {
+            try { const msg = await doTrade(aId, id, S.tf.side, Math.floor(parseNum(S.tf.q))); S.tf.err = ''; toast(msg); }
+            catch (e) { S.tf.err = e && e.code ? errMsg(e) : (e && e.message) || 'No se pudo operar.'; }
+          }, true);
+          renderSheet(); mountCharts(); break;
         }
         case 'unfollow': S.follow = null; try { localStorage.removeItem('ncx-follow'); } catch (e) { } render(); break;
         case 'wk-prev': selectWeek(Math.max(1, (S.weekN || 1) - 1)); render(); break;
@@ -1210,11 +1304,11 @@
         case 'ix-go': { const t = document.getElementById('bn-' + id); if (t) { ev.preventDefault(); t.scrollIntoView({ behavior: 'smooth', block: 'start' }); } break; }
         case 'as-player': S.asPlayer = !S.asPlayer; render(); break;
         case 'atab': S.adminTab = id; render(); break;
-        case 'gen': await generate(); break;
+        case 'gen': await busy('Tirando 1d60…', generate, true); break;
         case 'draft-regen': if (await ask({ title: 'Reescribir el noticiero', text: 'Se rearman los textos con los números actuales del borrador. Se pierden los cambios de texto que hiciste a mano.', ok: 'Reescribir' })) { NC.recalc(S.market, S.draft); const nw = NC.News.compose(S.market, S.draft); S.draft.hooks = nw.hooks; delete nw.hooks; S.draft.news = nw; S.draft.numsEdited = false; draftChanged(); render(); } break;
         case 'draft-newtext': if (await ask({ title: 'Otra versión de los textos', text: 'Se sortean titulares nuevos con los mismos números. Se pierden los cambios de texto que hiciste a mano.', ok: 'Sortear de nuevo' })) { S.draft.newsSeed = Math.floor(Math.random() * 4294967296); NC.recalc(S.market, S.draft); const nw = NC.News.compose(S.market, S.draft); S.draft.hooks = nw.hooks; delete nw.hooks; S.draft.news = nw; S.draft.numsEdited = false; draftChanged(); render(); } break;
         case 'draft-reroll': if (await ask({ title: 'Volver a tirar', text: 'Se descarta este borrador y se tira de nuevo el 1d60 de las cuatro bolsas.', ok: 'Tirar de nuevo' })) await saveNewDraft(buildDraft(S.market, {})); break;
-        case 'draft-discard': if (await ask({ title: 'Descartar el borrador', text: 'Se borra la tirada de esta semana sin publicarla.', ok: 'Descartar', danger: true })) { clearTimeout(draftT); S.draft = null; S.draftDirty = false; await ddel('gm/draft'); render(); } break;
+        case 'draft-discard': if (await ask({ title: 'Descartar el borrador', text: 'Se borra la tirada de esta semana sin publicarla.', ok: 'Descartar', danger: true })) { clearTimeout(draftT); S.draft = null; S.draftDirty = false; await busy('Descartando el borrador…', () => ddel('gm/draft'), true); render(); } break;
         case 'publish': await publish(); break;
         case 'undo': await undoLast(); break;
         case 'reset': await resetMarket(); break;
@@ -1224,13 +1318,13 @@
         case 'corp-edit': S.corpForm = clone(S.market.corps[id]); S.sheet = null; S.tab = 'mano-negra'; S.adminTab = 'corpos'; if (location.hash !== '#mano-negra') location.hash = '#mano-negra'; render(); setTimeout(() => { const e = $('#corp-form'); if (e) e.scrollIntoView({ behavior: 'smooth' }); }, 0); break;
         case 'corp-cancel': S.corpForm = null; render(); break;
         case 'corp-noimg': keepCorpForm(); delete S.corpForm.img; delete S.corpForm.imgData; render(); break;
-        case 'corp-off': { const m = clone(S.market); m.corps[id].off = !m.corps[id].off; await dset('market/state', m); S.market = normalizeMarket(m); render(); break; }
+        case 'corp-off': { const m = clone(S.market); m.corps[id].off = !m.corps[id].off; await busy(m.corps[id].off ? 'Suspendiendo la cotización…' : 'Reanudando la cotización…', () => dset('market/state', m), true); S.market = normalizeMarket(m); render(); break; }
         case 'corp-del': {
           const c = S.market.corps[id];
           if (await ask({ title: 'Borrar ' + c.short, text: 'Nadie tiene títulos de esta corpo. Se saca de la bolsa (sus noticias viejas quedan en el historial).', ok: 'Borrar', danger: true })) {
             const m = clone(S.market); delete m.corps[id]; m.order = m.order.filter(k => k !== id);
             for (const k in m.corps) m.corps[k].riv = (m.corps[k].riv || []).filter(x => x !== id);
-            await dset('market/state', m); S.market = normalizeMarket(m); render();
+            await busy('Borrando ' + c.short + '…', () => dset('market/state', m), true); S.market = normalizeMarket(m); render();
           }
           break;
         }
@@ -1240,7 +1334,7 @@
         case 'acc-open': {
           const u = S.users.find(x => x.id === id); if (!u || S.accounts[u.id]) break;
           const ed = Number(S.market.cfg.startEd) || 0;
-          await dset('accounts/' + u.id, newAccount(u.id, u.name, ed, 'Cuenta abierta por la Mano Negra'));
+          await busy('Abriendo la cuenta de ' + u.name + '…', () => dset('accounts/' + u.id, newAccount(u.id, u.name, ed, 'Cuenta abierta por la Mano Negra')), true);
           toast('Cuenta abierta para ' + u.name + '.');
           break;
         }
@@ -1268,25 +1362,25 @@
       if (f.id === 'f-login') {
         if (S.busy) return;
         const u = $('#lg-u') ? $('#lg-u').value : '', p = $('#lg-p') ? $('#lg-p').value : '';
-        S.busy = 'Entrando…';
         const btn = $('#f-login button[type=submit]'); if (btn) btn.disabled = true;
-        try { await login(u, p); } finally {
-          S.busy = '';
+        try { await busy('Entrando…', () => login(u, p), true); } finally {
           if (S.mode === 'login') { render(); const i = $('#lg-u'); if (i) i.value = u; const pw = $('#lg-p'); if (pw) pw.focus(); }
         }
       } else if (f.id === 'f-acc') {
         const alias = ($('#acc-alias').value || '').trim().slice(0, 32);
         if (!alias) return;
-        S.busy = 'Abriendo cuenta…'; S.accErr = ''; render();
+        S.accErr = '';
         const ed = Number(S.market.cfg.startEd) || 0;
-        try {
-          await dset('accounts/' + S.me.id, newAccount(S.me.id, alias, ed, 'Apertura de cuenta'));
-          toast('Cuenta abierta. ¡Suerte en la bolsa, ' + alias + '!');
-        } catch (e) { S.accErr = errMsg(e); }
-        S.busy = ''; render();
+        await busy('Abriendo tu cuenta…', async () => {
+          try {
+            await dset('accounts/' + S.me.id, newAccount(S.me.id, alias, ed, 'Apertura de cuenta'));
+            toast('Cuenta abierta. ¡Suerte en la bolsa, ' + alias + '!');
+          } catch (e) { S.accErr = errMsg(e); }
+        }, true);
+        render();
       } else if (f.id === 'f-alias') {
         const alias = ($('#al-in').value || '').trim().slice(0, 32);
-        await dupd('accounts/' + S.me.id, { alias }); toast('Alias guardado.'); $('#al-in').blur();
+        await busy('Guardando el alias…', () => dupd('accounts/' + S.me.id, { alias }), true); toast('Alias guardado.'); const ai = $('#al-in'); if (ai) ai.blur();
       } else if (f.id === 'f-init') {
         const raw = Math.round(parseNum($('#in-pre').value));
         if (!(raw >= NC.MIN_PRE)) { const e = $('#in-err'); if (e) e.textContent = 'La bolsa abre con al menos ' + NC.MIN_PRE + ' semanas de historia.'; return; }
@@ -1300,30 +1394,45 @@
       else if (f.id === 'f-corp') { keepCorpForm(); await saveCorp(); }
       else if (f.id === 'f-accedit') await saveAccEdit();
       else if (f.id === 'f-acctrade') {
-        const msg = await doTrade(S.editAcc, $('#at-k').value, $('#at-s').value, Math.floor(parseNum($('#at-q').value)));
+        const k = $('#at-k').value, side = $('#at-s').value, q = Math.floor(parseNum($('#at-q').value));
+        const msg = await busy('Operando…', () => doTrade(S.editAcc, k, side, q), true);
         toast(msg + ' (por ' + accName(S.editAcc, S.accounts[S.editAcc]) + ')');
       } else if (f.id === 'f-newacc') {
         const alias = ($('#na-alias').value || '').trim().slice(0, 32); if (!alias) return;
         const ed = Math.max(0, NC.round2(parseNum($('#na-ed').value) || 0));
         const id = 'm-' + Math.random().toString(36).slice(2, 10);
-        await dset('accounts/' + id, newAccount(null, alias, ed, 'Cuenta manual creada por la Mano Negra'));
+        await busy('Creando la cuenta…', () => dset('accounts/' + id, newAccount(null, alias, ed, 'Cuenta manual creada por la Mano Negra')), true);
         toast('Cuenta manual creada: ' + alias + '.');
       }
     } catch (e) { toast(e && e.code ? errMsg(e) : (e && e.message) || 'Algo salió mal.'); }
   });
   document.addEventListener('error', ev => { const t = ev.target; if (t && t.tagName === 'IMG' && t.closest('.emb')) t.remove(); }, true);
   document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { if (!$('#modal').hidden) { const n = $('#mq-no'); if (n) n.click(); } else if (S.sheet) { S.sheet = null; renderSheet(); } } });
+  /* La palabra de confirmación se compara sin mayúsculas ni tildes: los teclados de celular escriben «Reiniciar». */
+  const normWord = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
   function ask(o) {
     return new Promise(res => {
       const m = $('#modal');
       m.innerHTML = '<div class="card" role="dialog" aria-modal="true" aria-labelledby="mq-t"><h2 class="h2" id="mq-t">' + esc(o.title) + '</h2><p>' + esc(o.text) + '</p>' +
-        (o.typed ? '<label class="f" for="mq-in">Escribí ' + esc(o.typed) + ' para confirmar</label><input type="text" id="mq-in" autocomplete="off">' : '') +
+        (o.typed ? '<label class="f" for="mq-in">Escribí ' + esc(o.typed) + ' para confirmar</label><input type="text" id="mq-in" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done"><p class="err" id="mq-err" role="alert"></p>' : '') +
         (o.checkbox ? '<label class="chk"><input type="checkbox" id="mq-cb"> ' + esc(o.checkbox) + '</label>' : '') +
         '<div class="btns"><button class="btn ' + (o.danger ? 'danger' : 'red') + '" id="mq-ok">' + esc(o.ok || 'Confirmar') + '</button><button class="btn ghost" id="mq-no">Cancelar</button></div></div>';
       m.hidden = false;
       const close = v => { m.hidden = true; m.innerHTML = ''; res(v); };
-      $('#mq-ok').onclick = () => { if (o.typed && $('#mq-in').value.trim() !== o.typed) { $('#mq-in').focus(); return; } close(o.checkbox ? { ok: true, cb: $('#mq-cb').checked } : true); };
+      const ok = () => {
+        if (o.typed && normWord($('#mq-in').value) !== normWord(o.typed)) {
+          $('#mq-err').textContent = 'Tiene que decir ' + o.typed + '. Da igual si va en mayúsculas o minúsculas.';
+          $('#mq-in').focus(); return;
+        }
+        close(o.checkbox ? { ok: true, cb: $('#mq-cb').checked } : true);
+      };
+      $('#mq-ok').onclick = ok;
       $('#mq-no').onclick = () => close(false);
+      if (o.typed) {
+        const inp = $('#mq-in');
+        inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ok(); } });
+        inp.addEventListener('input', () => { $('#mq-err').textContent = ''; });
+      }
       m.onclick = e => { if (e.target === m) close(false); };
       setTimeout(() => ($('#mq-in') || $('#mq-ok')).focus(), 0);
     });
@@ -1371,7 +1480,7 @@
     let be;
     try { be = await withTimeout(window.NCBackend || Promise.reject(new Error('Falta backend.js.')), 25000, 'Firebase tardó demasiado en cargar.'); }
     catch (e) { S.mode = 'fatal'; S.err = 'No se pudo cargar Firebase (' + ((e && e.message) || 'error') + '). Revisá la conexión o si algún bloqueador frena gstatic.com.'; render(); return; }
-    if (be.kind === 'demo') { S.mode = 'demo'; S.db = MemoryDB('ncx-demo-v1'); }
+    if (be.kind === 'demo') { S.mode = 'demo'; S.db = MemoryDB('ncx-demo-v1', Math.min(5000, Math.max(0, Number(new URLSearchParams(location.search).get('lag')) || 0))); }
     else {
       try { await withTimeout(be.ready, 25000, 'La sesión de Firebase no respondió.'); }
       catch (e) { S.mode = 'fatal'; S.err = 'No se pudo abrir la sesión de Firebase: ' + ((e && e.code) || (e && e.message) || 'error') + '. Revisá que el acceso anónimo siga habilitado en Authentication.'; render(); return; }
