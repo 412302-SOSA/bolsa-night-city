@@ -7,7 +7,7 @@
 # - Si cambiás la contraseña o el rol de alguien, su sesión se cierra y tiene que volver a entrar.
 
 mano-negra:fuego-1098:mano
-jugador1:vidrio-2088:jugador
+Miguel Gutierrez:123456:jugador
 jugador2:vidrio-7575:jugador
 jugador3:metal-2816:jugador
 jugador4:metal-6529:jugador
