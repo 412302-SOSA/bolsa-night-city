@@ -715,7 +715,7 @@
     const old = S.market && NC.isLegacy(S.market) ? S.market : null;
     if (!S.me.owner) return old ? '<div class="gate"><h1 class="h1">La bolsa se está actualizando</h1><p>La Mano Negra tiene que reabrirla con las cuatro bolsas nuevas. Tu cuenta y tus títulos se mantienen.</p></div>'
       : '<div class="gate"><h1 class="h1">La bolsa todavía no abrió</h1><p>La Mano Negra tiene que inicializar el mercado. Volvé en un rato.</p></div>';
-    const start = old && /^\d{4}-\d{2}-\d{2}$/.test(old.start || '') ? old.start : '2045-01-23';
+    const start = old && /^(19|2\d)\d{2}-\d{2}-\d{2}$/.test(old.start || '') ? old.start : '2045-01-23';   // un año 0001 es un error de tipeo
     const ed = old && old.cfg && old.cfg.startEd != null ? old.cfg.startEd : 2000;
     return '<div class="gate" style="text-align:left"><h1 class="h1">' + (old ? 'Reabrir la bolsa con cuatro bolsas' : 'Abrir la bolsa de Night City') + '</h1>' +
       (old ? '<p class="sub">La bolsa abierta (semana ' + old.week + ') usa el formato anterior de dos bolsas. Al reabrirla se generan semanas nuevas y se borran las anteriores; las cuentas conservan su Ed, sus títulos y sus movimientos.</p>' : '') +
