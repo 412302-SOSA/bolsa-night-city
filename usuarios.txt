@@ -1,0 +1,13 @@
+# Usuarios de la Bolsa de Night City
+# Formato: usuario:contraseña:rol    (rol = mano o jugador; si falta, es jugador)
+# - Una línea por persona. Las líneas que empiezan con # se ignoran.
+# - El usuario va sin espacios: letras, números, punto, guion o guion bajo (hasta 32).
+# - La contraseña no puede llevar dos puntos (:).
+# - OJO: este archivo es público en GitHub. No uses contraseñas que uses en otro lado.
+# - Si cambiás la contraseña o el rol de alguien, su sesión se cierra y tiene que volver a entrar.
+
+mano-negra:fuego-1098:mano
+jugador1:vidrio-2088:jugador
+jugador2:vidrio-7575:jugador
+jugador3:metal-2816:jugador
+jugador4:metal-6529:jugador

@@ -1,0 +1,1258 @@
+/* Bolsa de Night City · interfaz multijugador
+   Login contra usuarios.txt (usuario:contraseña:rol). Datos compartidos en Firestore:
+   market/state (estado del mercado), weeks/wNNNN (noticieros publicados), gm/* (borrador y
+   ganchos de la Mano Negra) y accounts/<usuario> (cartera de cada jugador). */
+{
+  const NC = window.NC;
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+  const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const wid = n => 'w' + String(n).padStart(4, '0');
+  const clone = o => o == null ? o : JSON.parse(JSON.stringify(o));
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const cls = r => r > 0.00005 ? 'up' : r < -0.00005 ? 'down' : 'flat';
+  const sign = v => (v > 0 ? '+' : v < 0 ? '−' : '±') + Math.abs(v);
+  const parseNum = v => { const s = String(v == null ? '' : v).trim().replace(/\s/g, ''); if (!s) return NaN; return Number(s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : s); };
+  const TABS = [['mercado', 'Mercado'], ['noticiero', 'Noticiero'], ['cuenta', 'Mi cuenta'], ['historial', 'Historial'], ['ranking', 'Ranking'], ['mano-negra', 'Mano Negra']];
+  const IC = {
+    mercado: '<path d="M4 19V5M4 19h16M7 15l4-5 3 3 5-7"/>',
+    noticiero: '<rect x="3" y="5" width="18" height="12" rx="1.5"/><path d="M8 21h8M12 17v4M7 9h6M7 12h4"/>',
+    cuenta: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M15 14.5h3"/>',
+    historial: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    ranking: '<path d="M8 21h8M12 16v5M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4.5v1A3 3 0 0 0 7 10M17 6h2.5v1A3 3 0 0 1 17 10"/>',
+    'mano-negra': '<path d="M8 12V5.5a1.5 1.5 0 0 1 3 0V11M11 10.5V4a1.5 1.5 0 0 1 3 0v6.5M14 10.5V5.5a1.5 1.5 0 0 1 3 0V12M17 9.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-7 7h-1a6 6 0 0 1-5-2.7L4 14.6a1.5 1.5 0 0 1 2.4-1.8L8 14.5"/>',
+    x: '<path d="M6 6l12 12M18 6L6 18"/>',
+    salir: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4"/>'
+  };
+  const icon = k => '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + IC[k] + '</svg>';
+  const LOGK = { C: 'Compra', V: 'Venta', A: 'Ajuste de la Mano Negra', X: 'Apertura de cuenta', R: 'Reinicio' };
+  const PUBLIC_EV = new Set(['tend_up', 'tend_down', 'pullback', 'correccion', 'rebote', 'gato', 'cisne', 'giro']);
+
+  const S = {
+    mode: 'loading', db: null, user: null, assets: null, me: { id: null, owner: false },
+    market: null, mLoaded: false, accounts: {}, aLoaded: false,
+    weekN: null, weekDoc: null, weekLoaded: false, gmWeek: null,
+    draft: null, draftDirty: false, busy: '',
+    tab: 'mercado', adminTab: 'semana', asPlayer: false,
+    follow: null, sheet: null, tf: { side: 'C', q: 1, err: '' }, accErr: '',
+    editAcc: null, corpForm: null, names: {}, timeout: false, err: '',
+    histCorp: null, histAll: false, users: [], loginErr: ''
+  };
+  try { S.follow = localStorage.getItem('ncx-follow') || null; } catch (e) { }
+
+  /* ================= base local (modo demo) ================= */
+  function MemoryDB(key) {
+    let data = {};
+    try { data = JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch (e) { data = {}; }
+    const subs = new Set();
+    const save = () => { try { localStorage.setItem(key, JSON.stringify(data)); } catch (e) { } };
+    const notify = () => { for (const f of Array.from(subs)) f(); };
+    const merge = (a, b) => { const o = Object.assign({}, a); for (const k in b) { o[k] = (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a && a[k] && typeof a[k] === 'object' && !Array.isArray(a[k])) ? merge(a[k], b[k]) : b[k]; } return o; };
+    const meta = { fromCache: false, hasPendingWrites: false };
+    const snap = p => ({ id: p.split('/').pop(), exists: p in data, data: () => clone(data[p]), metadata: meta });
+    const inColl = (c, p) => p.startsWith(c + '/') && p.slice(c.length + 1).indexOf('/') === -1;
+    function docRef(p) {
+      return {
+        id: p.split('/').pop(), path: p,
+        get: async () => snap(p),
+        set: async v => { data[p] = clone(v); save(); setTimeout(notify, 0); },
+        update: async v => { if (!(p in data)) throw { code: 'invalid_argument', message: 'El documento no existe.' }; data[p] = merge(data[p], clone(v)); save(); setTimeout(notify, 0); },
+        delete: async () => { delete data[p]; save(); setTimeout(notify, 0); },
+        onSnapshot: next => { const f = () => next(snap(p)); subs.add(f); setTimeout(f, 0); return () => subs.delete(f); },
+        collection: c => collRef(p + '/' + c)
+      };
+    }
+    function collRef(c, o) {
+      o = o || {};
+      const run = () => {
+        let docs = Object.keys(data).filter(p => inColl(c, p)).sort().map(snap);
+        if (o.order) { const f = o.order[0], d = o.order[1] === 'desc' ? -1 : 1; docs.sort((a, b) => { const x = a.data()[f], y = b.data()[f]; return (x < y ? -1 : x > y ? 1 : 0) * d; }); }
+        if (o.limit) docs = docs.slice(0, o.limit);
+        return { docs, size: docs.length, empty: !docs.length, docChanges: () => [], metadata: meta };
+      };
+      return {
+        path: c,
+        doc: id => docRef(c + '/' + (id || Math.random().toString(36).slice(2, 12))),
+        orderBy: (f, d) => collRef(c, Object.assign({}, o, { order: [f, d] })),
+        limit: n => collRef(c, Object.assign({}, o, { limit: n })),
+        where: () => collRef(c, o),
+        get: async () => run(),
+        onSnapshot: next => { const f = () => next(run()); subs.add(f); setTimeout(f, 0); return () => subs.delete(f); }
+      };
+    }
+    return { doc: docRef, collection: p => collRef(p) };
+  }
+
+  /* ================= escrituras ================= */
+  const wq = new Map();
+  function enqueue(path, fn) {
+    const prev = wq.get(path) || Promise.resolve();
+    const p = prev.catch(() => { }).then(() => retry(fn));
+    wq.set(path, p);
+    return p;
+  }
+  async function retry(fn) {
+    try { return await fn(); } catch (e) {
+      if (e && e.code === 'unavailable') { await sleep(400 + Math.random() * 600); return fn(); }
+      throw e;
+    }
+  }
+  const dset = (p, v) => enqueue(p, () => S.db.doc(p).set(v));
+  const dupd = (p, v) => enqueue(p, () => S.db.doc(p).update(v));
+  const ddel = p => enqueue(p, () => S.db.doc(p).delete());
+  function errMsg(e) {
+    const c = e && e.code;
+    if (c === 'invalid_argument') return 'La base rechazó la operación: el dato no es válido.';
+    if (c === 'denied') return 'Firebase rechazó la operación: la sesión no tiene permiso. Recargá la página.';
+    if (c === 'not_found') return 'Ese dato ya no existe en la base. Recargá la página.';
+    if (c === 'quota_exceeded') return 'Se agotó la cuota gratuita diaria de Firebase. Vuelve a andar cuando se renueva, alrededor de las 4 o 5 de la mañana (hora argentina).';
+    if (c === 'resource_exhausted') return 'Demasiadas operaciones seguidas. Esperá unos segundos y probá de nuevo.';
+    if (c === 'unavailable') return 'La bolsa no responde. Probá de nuevo en un momento.';
+    return (e && e.message) ? String(e.message) : 'Algo salió mal.';
+  }
+  let toastT = null;
+  function toast(msg) {
+    const t = $('#toast');
+    t.textContent = msg; t.classList.add('on');
+    clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 4200);
+  }
+
+  /* ================= consultas ================= */
+  const isAdmin = () => S.me.owner && !S.asPlayer;
+  const showPhases = () => isAdmin() || !!(S.market && S.market.cfg && S.market.cfg.showPhase);
+  const pubPhase = p => (p === 'acum' || p === 'dist') ? 'rango' : p;
+  const phaseName = p => p === 'rango' ? 'Rango lateral' : (NC.PHASES[p] ? NC.PHASES[p].nombre : p);
+  function myAccId() {
+    if (S.me.id && S.accounts[S.me.id]) return S.me.id;
+    if (S.follow && S.accounts[S.follow]) return S.follow;
+    return null;
+  }
+  const accName = (id, a) => (a && a.alias) || (a && a.owner && S.names[a.owner]) || 'Sin alias';
+  const corpsOf = ex => S.market.order.filter(k => S.market.corps[k] && S.market.corps[k].ex === ex);
+  const weekChange = c => c.hist && c.hist.length > 1 ? c.price / c.hist[c.hist.length - 2] - 1 : 0;
+  const lastSum = () => S.market && S.market.sum.length ? S.market.sum[S.market.sum.length - 1] : null;
+  function normalizeMarket(d) {
+    const m = clone(d);
+    m.cfg = Object.assign({}, NC.DEFAULT_CFG, m.cfg || {});
+    m.sum = m.sum || []; m.order = (m.order || []).filter(k => m.corps && m.corps[k]);
+    return m;
+  }
+
+  /* ================= gráficos ================= */
+  const CH = new Map();
+  function fig(key, spec, extra) {
+    CH.set(key, spec);
+    return '<div class="fig ' + (extra || '') + '" data-k="' + esc(key) + '" role="img" aria-label="' + esc(spec.label || 'Gráfico') + '"><svg></svg></div>';
+  }
+  function drawFig(el) {
+    const spec = CH.get(el.dataset.k); const svg = el.querySelector('svg');
+    if (!spec || !svg) return;
+    const W = el.clientWidth, H = el.clientHeight;
+    if (W < 40 || H < 40) return;
+    const xs = spec.x;
+    if (!xs || xs.length < 2) { svg.innerHTML = '<text class="ax" x="' + (W / 2) + '" y="' + (H / 2) + '" text-anchor="middle">Todavía no hay historia para graficar</text>'; return; }
+    const narrow = W < 420;
+    const pl = 6, pr = narrow ? 50 : 62, pt = 10, pb = 22;
+    const vals = spec.series.flatMap(s => s.v.filter(v => v != null && isFinite(v)));
+    let lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+    if (lo === hi) { lo *= 0.97; hi *= 1.03; if (lo === hi) { lo -= 1; hi += 1; } }
+    const padv = (hi - lo) * 0.08; lo -= padv; hi += padv;
+    const x0 = xs[0], x1 = xs[xs.length - 1];
+    const X = x => pl + (x - x0) / ((x1 - x0) || 1) * (W - pl - pr);
+    const Y = v => pt + (1 - (v - lo) / (hi - lo)) * (H - pt - pb);
+    const f = spec.fmt || NC.num0;
+    let o = '';
+    for (const sh of spec.shade || []) {
+      const a = Math.max(pl, X(sh.a - 0.5)), b = Math.min(W - pr, X(sh.b + 0.5));
+      if (b > a) o += '<rect class="sh ' + sh.c + '" x="' + a.toFixed(1) + '" y="' + pt + '" width="' + (b - a).toFixed(1) + '" height="' + (H - pt - pb) + '"/>';
+    }
+    for (let i = 0; i <= 3; i++) {
+      const v = lo + (hi - lo) * i / 3, y = Y(v);
+      o += '<line class="grid" x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y.toFixed(1) + '" y2="' + y.toFixed(1) + '"/>';
+      o += '<text class="ax" x="' + (W - pr + 6) + '" y="' + (y + 4).toFixed(1) + '">' + esc(f(v)) + '</text>';
+    }
+    o += '<text class="ax" x="' + pl + '" y="' + (H - 5) + '">Sem. ' + x0 + '</text><text class="ax" text-anchor="end" x="' + (W - pr) + '" y="' + (H - 5) + '">Sem. ' + x1 + '</text>';
+    spec.series.forEach((s, si) => {
+      const pts = [];
+      s.v.forEach((v, i) => { if (v != null && isFinite(v)) pts.push([X(xs[i]), Y(v)]); });
+      if (!pts.length) return;
+      const line = pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+      if (s.area) o += '<polygon class="area" points="' + line + ' ' + pts[pts.length - 1][0].toFixed(1) + ',' + (H - pb) + ' ' + pts[0][0].toFixed(1) + ',' + (H - pb) + '"/>';
+      o += '<polyline class="ln ' + (s.c || '') + '" points="' + line + '"/>';
+      if (si === 0) { const lp = pts[pts.length - 1]; o += '<circle class="lastdot" cx="' + lp[0].toFixed(1) + '" cy="' + lp[1].toFixed(1) + '" r="4"/>'; }
+    });
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    svg.innerHTML = o;
+  }
+  let ro = null;
+  function mountCharts() {
+    if (ro) ro.disconnect();
+    ro = new ResizeObserver(en => { for (const e of en) drawFig(e.target); });
+    $$('.fig[data-k]').forEach(el => { ro.observe(el); drawFig(el); });
+  }
+  function phaseShade(ph, x0, x1, priv) {
+    const out = [];
+    for (let w = x0; w <= x1; w++) {
+      const p = ph[w]; if (!p) continue;
+      const c = priv ? p : pubPhase(p);
+      const last = out[out.length - 1];
+      if (last && last.c === c && last.b === w - 1) last.b = w; else out.push({ a: w, b: w, c });
+    }
+    return out;
+  }
+  function exSpec(id, all) {
+    const e = S.market.ex[id], n = e.hist.length, from = all ? 0 : Math.max(0, n - 27);
+    const x = [], v = [];
+    for (let w = from; w < n; w++) { x.push(w); v.push(e.hist[w]); }
+    return { x, series: [{ v, area: true }], shade: phaseShade(e.ph, from, n - 1, showPhases()), fmt: NC.num0, label: 'Evolución del ' + NC.EXCHANGES[id].idx };
+  }
+  function corpSpec(k, all) {
+    const c = S.market.corps[k], h = c.hist || [], from = all ? 0 : Math.max(0, h.length - 27);
+    const x = [], v = [];
+    for (let i = from; i < h.length; i++) { x.push((c.listed || 0) + i); v.push(h[i]); }
+    return { x, series: [{ v, area: true, c: 's2' }], fmt: v2 => v2 >= 1000 ? NC.num0(v2) : NC.num2(v2), label: 'Precio de ' + c.short };
+  }
+  function legendHTML() {
+    const items = showPhases()
+      ? [['acum', 'Acumulación'], ['alza', 'Tendencia alcista'], ['dist', 'Distribución'], ['baja', 'Tendencia bajista']]
+      : [['alza', 'Tendencia alcista'], ['rango', 'Rango lateral'], ['baja', 'Tendencia bajista']];
+    return '<div class="legend">' + items.map(i => '<span><i style="background:var(--' + i[0] + ')"></i>' + i[1] + '</span>').join('') + '</div>';
+  }
+  function spark(vals, up) {
+    if (!vals || vals.length < 2) return '<svg class="spark" aria-hidden="true"></svg>';
+    const lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals), sp = (hi - lo) || 1;
+    const pts = vals.map((v, i) => (i / (vals.length - 1) * 100).toFixed(1) + ',' + (25 - (v - lo) / sp * 22).toFixed(1)).join(' ');
+    return '<svg class="spark ' + (up ? 'up' : 'down') + '" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><polyline points="' + pts + '" vector-effect="non-scaling-stroke"/></svg>';
+  }
+
+  /* ================= piezas ================= */
+  function emblem(c, size) {
+    const col = /^#[0-9a-f]{3,8}$/i.test(c.color || '') ? c.color : '#7a6a6a';
+    const g = esc(Array.from(String(c.glyph || c.tk || '?')).slice(0, 3).join(''));
+    let img = '';
+    if (c.imgData && /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(c.imgData)) img = '<img src="' + c.imgData + '" alt="">';
+    return '<span class="emb" style="--c:' + col + ';--s:' + (size || 36) + 'px"><span class="emb-g">' + g + '</span>' + img + '</span>';
+  }
+  function die(n, e, b) {
+    return '<div class="die b-' + b + '" title="Tirada efectiva ' + e + ' (natural ' + n + ')"><svg viewBox="0 0 64 64" aria-hidden="true">' +
+      '<polygon points="32,2 60,17 60,47 32,62 4,47 4,17"/><path class="f" d="M32 2v14M60 17l-13 7M60 47l-13-7M32 62V48M4 47l13-7M4 17l13 7"/>' +
+      '<polygon class="f" points="32,16 47,24 47,40 32,48 17,40 17,24"/></svg><b>' + e + '</b><small>' + (n !== e ? 'nat. ' + n : '1d60') + '</small></div>';
+  }
+  function rollText(x, priv) {
+    const band = NC.BANDS[x.b] ? NC.BANDS[x.b].nombre : x.b;
+    const tot = x.tot != null ? x.tot : (x.e - x.n);
+    let s = 'Tirada ' + x.n + (x.n === 1 ? ' (pifia)' : x.n === 60 ? ' (crítico)' : (tot ? ' ' + sign(tot) : '')) + ' = ' + x.e + ' · ' + band + ' ' + NC.intensity(x.e);
+    if (priv && x.ev) s += ' · ' + (NC.EVENTS[x.ev] || x.ev);
+    else if (x.ev && PUBLIC_EV.has(x.ev)) s += ' · ' + NC.EVENTS[x.ev];
+    return s;
+  }
+  function cycleHTML(e) {
+    if (showPhases()) {
+      const segs = [['acum', 'Acumulación', 'Acum.'], ['alza', 'Alza', 'Alza'], ['dist', 'Distribución', 'Dist.'], ['baja', 'Baja', 'Baja']];
+      let cap = 'Fase: ' + NC.PHASES[e.phase].nombre + ' · lleva ' + (e.pw || 0) + ' sem. · modificador al d60 ' + sign(NC.phaseMod(e));
+      if (e.pend) cap += ' · próxima semana ' + sign(e.pend) + ' (' + e.pendWhy + ')';
+      if (e.phase === 'acum' || e.phase === 'dist') cap += ' · rango ' + NC.num0(e.rlo) + '–' + NC.num0(e.rhi);
+      return '<div class="cycle">' + segs.map(s => '<span class="k-' + s[0] + (e.phase === s[0] ? ' on' : '') + '"><span class="lg">' + s[1] + '</span><span class="sh2">' + s[2] + '</span></span>').join('') + '</div><p class="cap">' + esc(cap) + (isAdmin() && !S.market.cfg.showPhase ? ' · los jugadores no ven la fase' : '') + '</p>';
+    }
+    const p = pubPhase(e.phase);
+    const segs = [['baja', 'Bajista'], ['rango', 'Rango'], ['alza', 'Alcista']];
+    return '<div class="cycle">' + segs.map(s => '<span class="k-' + s[0] + (p === s[0] ? ' on' : '') + '">' + s[1] + '</span>').join('') + '</div><p class="cap">Lectura del mercado según N54. ' + (e.level >= e.peak - 0.005 ? 'Está en su máximo histórico.' : 'A ' + NC.pctAbs(1 - e.level / e.peak) + ' de su máximo histórico.') + '</p>';
+  }
+
+  /* ================= cabecera, cinta, pestañas ================= */
+  function renderChrome() {
+    const m = S.market;
+    let who = '';
+    const id = myAccId();
+    if (m && id) who += '<span class="chip">' + esc(accName(id, S.accounts[id])) + ' · <span class="num">' + esc(NC.money(NC.totalValue(S.accounts[id], m))) + '</span></span>';
+    if (S.me.owner) who += S.asPlayer ? '<button class="chip" data-act="as-player">Viendo como jugador</button>' : '<span class="chip mn">Mano Negra</span>';
+    if (S.me.id) who += '<button class="chip out" data-act="logout" title="Salir (sesión de ' + esc(S.me.name || S.me.id) + ')" aria-label="Salir: cerrar la sesión de ' + esc(S.me.name || S.me.id) + '">' + icon('salir') + '<span class="lbl">Salir</span></button>';
+    $('#who').innerHTML = who;
+    let ban = '';
+    if (S.mode === 'demo') ban = '<div class="banner">Modo demo: esta copia no está conectada a Firebase. Los datos quedan solo en este navegador.</div>';
+    if (S.asPlayer) ban += '<div class="banner">Estás viendo la bolsa como un jugador. <button class="btn sm" data-act="as-player">Volver a la Mano Negra</button></div>';
+    $('#banner').innerHTML = ban;
+    if (m) {
+      const items = m.order.filter(k => m.corps[k] && !m.corps[k].off).map(k => { const c = m.corps[k], r = weekChange(c); return '<span><b>' + esc(c.tk) + '</b>' + esc(NC.num2(c.price)) + ' <span class="' + cls(r) + '">' + esc(NC.pct(r)) + '</span></span>'; });
+      const ix = NC.EX_IDS.map(i => { const s = lastSum(); const r = s ? s[i].R : 0; return '<span><b>' + NC.EXCHANGES[i].idx + '</b>' + esc(NC.num2(m.ex[i].level)) + ' <span class="' + cls(r) + '">' + esc(NC.pct(r)) + '</span></span>'; });
+      const line = ix.concat(items).join('');
+      $('#tape').innerHTML = '<div class="tape-in">' + line + line + '</div>';
+    } else $('#tape').innerHTML = '';
+    const tabs = (S.mode === 'shared' || S.mode === 'demo') ? TABS.filter(t => t[0] !== 'mano-negra' || S.me.owner) : [];
+    $('#tabs').hidden = !tabs.length;
+    $('#tabs').innerHTML = tabs.map(t => '<a href="#' + t[0] + '"' + (t[0] === 'mano-negra' ? ' class="mn"' : '') + (S.tab === t[0] ? ' aria-current="page"' : '') + '>' + icon(t[0]) + '<span>' + t[1] + '</span></a>').join('');
+  }
+
+  /* ================= vistas ================= */
+  function viewMercado() {
+    const m = S.market;
+    const date = NC.fechaLarga(NC.weekDate(m.start, m.week));
+    let h = '<div class="mk-head"><div><h1 class="h1">Semana ' + m.week + ' · ' + esc(date) + '</h1>' +
+      '<p class="sub">Dos bolsas, una tirada de 1d60 por semana cada una. Comprás y vendés a precio de mercado.</p></div>' +
+      '<span class="status"><span class="dot' + (m.cfg.open ? '' : ' off') + '"></span>' + (m.cfg.open ? 'Mercado abierto' : 'Mercado cerrado por la Mano Negra') + '</span></div>';
+    h += '<div class="boards">' + NC.EX_IDS.map(board).join('') + '</div>';
+    return h;
+  }
+  function board(id) {
+    const m = S.market, e = m.ex[id], X = NC.EXCHANGES[id], s = lastSum(), x = s ? s[id] : null;
+    const R = x ? x.R : 0;
+    let h = '<section class="board" aria-labelledby="bn-' + id + '"><header class="bh"><div><h2 class="bname" id="bn-' + id + '">' + X.nombre + '</h2><div class="bidx">' + X.idx + ' · ' + X.ciudad + '</div></div>' + (x ? die(x.n, x.e, x.b) : '') + '</header>';
+    h += '<div class="blevel"><span class="big num">' + esc(NC.num2(e.level)) + '</span><span class="chg ' + cls(R) + '">' + esc(NC.pct(R)) + '</span></div>';
+    h += '<div class="bmeta">' + (x ? esc(rollText(x, showPhases())) : 'Todavía no se tiró ninguna semana') + ' · Índice del pánico ' + e.vix + '</div>';
+    h += cycleHTML(e);
+    h += fig('ex-' + id, exSpec(id, false)) + legendHTML();
+    h += '<ul class="clist">' + corpsOf(id).map(row).join('') + '</ul></section>';
+    return h;
+  }
+  function row(k) {
+    const c = S.market.corps[k], r = weekChange(c);
+    return '<li><button class="crow" data-act="sheet" data-id="' + esc(k) + '">' + emblem(c, 36) +
+      '<span class="cn"><b>' + esc(c.short) + '</b><small>' + esc(c.tk) + (c.off ? ' · suspendida' : '') + (c.special === 'trauma' ? ' · defensiva' : '') + '</small></span>' +
+      spark((c.hist || []).slice(-12), r >= 0) + '<span class="cp num">' + esc(NC.num2(c.price)) + '</span><span class="chg ' + cls(r) + '">' + esc(NC.pct(r)) + '</span></button></li>';
+  }
+
+  function viewNoticiero() {
+    const m = S.market;
+    if (!m.week) return '<div class="empty"><h1 class="h1">Todavía no hubo noticieros</h1><p>La Mano Negra tiene que tirar la primera semana.</p></div>';
+    const n = S.weekN || m.week;
+    let nav = '<div class="weeknav"><button class="btn sm" data-act="wk-prev" ' + (n <= 1 ? 'disabled' : '') + ' aria-label="Semana anterior">‹</button>' +
+      '<select id="wk-sel" aria-label="Elegir semana">' + Array.from({ length: m.week }, (_, i) => m.week - i).map(w => '<option value="' + w + '"' + (w === n ? ' selected' : '') + '>Semana ' + w + ' · ' + esc(NC.fechaCorta(NC.weekDate(m.start, w))) + '</option>').join('') + '</select>' +
+      '<button class="btn sm" data-act="wk-next" ' + (n >= m.week ? 'disabled' : '') + ' aria-label="Semana siguiente">›</button></div>';
+    const d = S.weekDoc;
+    if (!S.weekLoaded) return nav + '<div class="loading">Sintonizando N54…</div>';
+    if (!d) return nav + '<div class="empty">No se encontró el noticiero de esta semana.</div>';
+    const nw = d.news || {};
+    let h = nav + '<article class="news"><div class="onair"><span class="live">EN VIVO</span>N54 · Bolsa al Rojo Vivo · con ' + esc(NC.News.ANCLA) + '</div>';
+    h += '<h1 class="h1">Semana ' + d.n + ' · ' + esc(NC.fechaLarga(d.date)) + '</h1>';
+    h += '<p class="intro">' + esc(nw.intro) + '</p>';
+    h += '<div class="rolls">' + NC.EX_IDS.map(id => { const x = d.ex[id]; return x ? '<div class="rollc">' + die(x.n, x.e, x.b) + '<p><b>' + NC.EXCHANGES[id].nombre + ' · ' + NC.EXCHANGES[id].idx + ' <span class="' + cls(x.R) + '">' + esc(NC.pct(x.R)) + '</span></b><br>' + esc(rollText(x, showPhases())) + '</p></div>' : ''; }).join('') + '</div>';
+    for (const it of nw.items || []) {
+      const c = it.id && m.corps[it.id];
+      h += '<section class="item' + (it.k === 'tec' ? ' tec' : '') + '"><div class="tag">' + (c && it.k !== 'tec' ? emblem(c, 22) : '') + esc(it.tag) + '</div><h3>' + esc(it.title) + '</h3><p>' + esc(it.body) + '</p></section>';
+    }
+    if ((nw.street || []).length) h += '<section class="street"><h2>Impacto en la calle</h2><p class="by">Con ' + esc(NC.News.CRONISTA) + ', desde la vereda</p><ul>' + nw.street.map(s => '<li><p>' + esc(s.text) + '</p><p class="fx">Para la mesa: ' + esc(s.fx) + '</p></li>').join('') + '</ul></section>';
+    if (isAdmin() && S.gmWeek && (S.gmWeek.hooks || []).length) h += '<section class="hooks"><h2>Ganchos para la mesa</h2><p class="sub">Solo los ve la Mano Negra.</p><ul>' + S.gmWeek.hooks.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul></section>';
+    h += '<p class="outro">' + esc(nw.outro) + '</p><p class="sponsor">' + esc(nw.sponsor) + '</p>';
+    h += '<h2 class="h2" style="margin-top:22px">Cómo cerró cada corpo</h2><div class="scroll"><table class="tbl stack"><thead><tr><th>Corpo</th><th>Bolsa</th><th class="r">Tirada</th><th class="r">Variación</th><th class="r">Cierre</th></tr></thead><tbody>';
+    const ids = Object.keys(d.corps || {}).sort((a, b) => d.corps[b].r - d.corps[a].r);
+    for (const k of ids) { const o = d.corps[k], c = m.corps[k]; h += '<tr><td data-l="Corpo"><span class="tk">' + (c ? emblem(c, 22) : '') + esc(c ? c.short : k) + '</span></td><td data-l="Bolsa">' + esc(c ? NC.EXCHANGES[c.ex].idx : '') + '</td><td class="r" data-l="Tirada">' + o.n + '</td><td class="r ' + cls(o.r) + '" data-l="Variación">' + esc(NC.pct(o.r)) + '</td><td class="r num" data-l="Cierre">' + esc(NC.money(o.price)) + '</td></tr>'; }
+    h += '</tbody></table></div>';
+    if (d.edited) h += '<p class="hint">Esta semana tiene ajustes manuales de la Mano Negra.</p>';
+    return h + '</article>';
+  }
+
+  function viewCuenta() {
+    const m = S.market, id = myAccId();
+    if (!id) return noAccount();
+    const a = S.accounts[id], own = id === S.me.id;
+    const hv = NC.holdingsValue(a, m), tot = NC.totalValue(a, m);
+    let basis = 0;
+    for (const k in a.pos || {}) if (a.pos[k] && a.pos[k].q > 0 && m.corps[k]) basis += a.pos[k].c || 0;
+    const pl = hv - basis;
+    const vh = a.vh || [];
+    const wk = vh.length > 1 && vh[vh.length - 2][1] ? vh[vh.length - 1][1] / vh[vh.length - 2][1] - 1 : 0;
+    let h = '<h1 class="h1">' + esc(accName(id, a)) + '</h1><p class="sub">' + (own ? 'Tu cuenta de inversor.' : 'Cuenta manual que seguís desde este navegador. La Mano Negra opera por vos.') + '</p>';
+    h += '<div class="kpis"><div class="kpi main"><small>Valor total</small><b class="num">' + esc(NC.money(tot)) + '</b></div>' +
+      '<div class="kpi"><small>Ed líquido</small><b class="num">' + esc(NC.money(a.ed)) + '</b></div>' +
+      '<div class="kpi"><small>En acciones</small><b class="num">' + esc(NC.money(hv)) + '</b></div>' +
+      '<div class="kpi"><small>Ganancia no realizada</small><b class="num ' + cls(pl) + '">' + esc((pl > 0 ? '+' : pl < 0 ? '−' : '') + NC.money(Math.abs(pl))) + '</b></div>' +
+      '<div class="kpi"><small>Última semana</small><b class="' + cls(wk) + '">' + esc(NC.pct(wk)) + '</b></div></div>';
+    if (vh.length > 1) h += '<div class="panel"><h2 class="h3" style="margin-top:0">Valor de la cuenta semana a semana</h2>' + fig('acc', { x: vh.map(v => v[0]), series: [{ v: vh.map(v => v[1]), area: true, c: 's2' }], fmt: NC.num0, label: 'Valor de la cuenta' }, 'small') + '</div>';
+    const pos = Object.keys(a.pos || {}).filter(k => a.pos[k] && a.pos[k].q > 0 && m.corps[k]);
+    h += '<div class="panel"><h2 class="h3" style="margin-top:0">Cartera</h2>';
+    if (!pos.length) h += '<p class="sub">No tenés acciones. Andá al Mercado y tocá una corpo para comprar.</p>';
+    else {
+      h += '<div class="scroll"><table class="tbl stack"><thead><tr><th>Corpo</th><th class="r">Títulos</th><th class="r">Costo prom.</th><th class="r">Precio</th><th class="r">Valor</th><th class="r">Resultado</th><th></th></tr></thead><tbody>';
+      for (const k of pos) {
+        const c = m.corps[k], p = a.pos[k], avg = p.c / p.q, val = p.q * c.price, r = val / p.c - 1;
+        h += '<tr><td data-l="Corpo"><span class="tk">' + emblem(c, 24) + esc(c.short) + '</span></td><td class="r num" data-l="Títulos">' + NC.num0(p.q) + '</td><td class="r num" data-l="Costo prom.">' + esc(NC.num2(avg)) + '</td><td class="r num" data-l="Precio">' + esc(NC.num2(c.price)) + '</td><td class="r num" data-l="Valor">' + esc(NC.money(val)) + '</td><td class="r ' + cls(r) + '" data-l="Resultado">' + esc(NC.pct(r)) + '</td><td class="r" data-l=""><button class="btn sm" data-act="sheet" data-id="' + esc(k) + '">Operar</button></td></tr>';
+      }
+      h += '</tbody></table></div>';
+    }
+    h += '</div>';
+    if (own) h += '<div class="panel"><h2 class="h3" style="margin-top:0">Alias</h2><form id="f-alias" class="inline"><input type="text" id="al-in" maxlength="32" value="' + esc(a.alias || '') + '" aria-label="Alias"><button class="btn" type="submit">Guardar</button></form></div>';
+    else h += '<div class="btns"><button class="btn ghost" data-act="unfollow">Dejar de seguir esta cuenta</button></div>';
+    h += logHTML(a);
+    h += '<div class="btns" style="justify-content:flex-end"><button class="btn ghost sm" data-act="logout">Cerrar sesión de ' + esc(S.me.name || S.me.id || '') + '</button></div>';
+    return h;
+  }
+  function logHTML(a) {
+    const log = (a.log || []).slice(0, 25);
+    if (!log.length) return '';
+    let h = '<div class="panel"><h2 class="h3" style="margin-top:0">Movimientos</h2><div class="scroll"><table class="tbl stack"><thead><tr><th>Sem.</th><th>Operación</th><th>Corpo</th><th class="r">Títulos</th><th class="r">Precio</th><th class="r">Ed</th></tr></thead><tbody>';
+    for (const l of log) {
+      const c = l.id && S.market.corps[l.id];
+      h += '<tr><td data-l="Semana">' + (l.w != null ? l.w : '') + '</td><td data-l="Operación">' + esc(LOGK[l.k] || l.k) + (l.by ? ' <span class="pill mn">Mano Negra</span>' : '') + (l.note && l.k === 'A' ? '<br><small class="sub">' + esc(l.note) + '</small>' : '') + '</td><td data-l="Corpo">' + esc(c ? c.tk : (l.id || '')) + '</td><td class="r num" data-l="Títulos">' + (l.q != null ? esc(sign(l.k === 'V' ? -l.q : l.q)) : '') + '</td><td class="r num" data-l="Precio">' + (l.p != null ? esc(NC.num2(l.p)) : '') + '</td><td class="r num ' + cls(l.ed || 0) + '" data-l="Ed">' + (l.ed != null ? esc((l.ed > 0 ? '+' : l.ed < 0 ? '−' : '') + NC.num2(Math.abs(l.ed))) : '') + '</td></tr>';
+    }
+    return h + '</tbody></table></div></div>';
+  }
+  function noAccount() {
+    const manual = Object.keys(S.accounts).filter(k => !S.accounts[k].owner);
+    let h = '<div class="gate"><h1 class="h1">Abrí tu cuenta en la bolsa</h1>';
+    if (S.me.id) {
+      h += '<p>Elegí un alias de edgerunner. Arrancás con ' + esc(NC.money(S.market.cfg.startEd)) + ' que después la Mano Negra puede ajustar.</p>' +
+        '<form id="f-acc" class="panel" style="text-align:left"><label class="f" for="acc-alias">Alias</label><input type="text" id="acc-alias" maxlength="32" placeholder="Por ejemplo: Chispa" value="' + esc(S.me.name || '') + '" required>' +
+        '<div class="btns"><button class="btn red" type="submit"' + (S.busy ? ' disabled' : '') + '>Abrir cuenta</button></div>' + (S.accErr ? '<p class="err">' + esc(S.accErr) + '</p>' : '') + '</form>';
+    }
+    if (manual.length) h += '<div class="panel" style="text-align:left"><label class="f" for="follow-sel">Seguir una cuenta manual (la opera la Mano Negra)</label><select id="follow-sel"><option value="">Elegí una cuenta…</option>' + manual.map(k => '<option value="' + esc(k) + '">' + esc(accName(k, S.accounts[k])) + '</option>').join('') + '</select></div>';
+    return h + '</div>';
+  }
+
+  function viewHistorial() {
+    const m = S.market, all = S.histAll;
+    let h = '<div class="mk-head"><div><h1 class="h1">Historial de la bolsa</h1><p class="sub">' + m.week + ' semanas publicadas. Tocá una semana para ver su noticiero.</p></div>' +
+      '<button class="btn sm" data-act="hist-all">' + (all ? 'Ver últimas 26 semanas' : 'Ver toda la historia') + '</button></div>';
+    h += '<div class="boards">' + NC.EX_IDS.map(id => '<section class="board"><header class="bh"><div><h2 class="bname">' + NC.EXCHANGES[id].idx + '</h2><div class="bidx">' + NC.EXCHANGES[id].nombre + ' · ' + esc(NC.num2(m.ex[id].level)) + ' puntos · máximo ' + esc(NC.num2(m.ex[id].peak)) + '</div></div></header>' + fig('h-' + id, exSpec(id, all), 'tall') + legendHTML() + '<div style="height:12px"></div></section>').join('') + '</div>';
+    const k = S.histCorp && m.corps[S.histCorp] ? S.histCorp : m.order[0];
+    if (k) {
+      const c = m.corps[k], first = c.hist[0], chg = first ? c.price / first - 1 : 0;
+      h += '<div class="panel" style="margin-top:18px"><div class="mk-head" style="margin:0"><label class="f" for="hc-sel" style="margin:0">Precio de una corpo</label><select id="hc-sel" style="max-width:320px">' + m.order.filter(x => m.corps[x]).map(x => '<option value="' + esc(x) + '"' + (x === k ? ' selected' : '') + '>' + esc(m.corps[x].tk + ' · ' + m.corps[x].short) + '</option>').join('') + '</select></div>' +
+        '<p class="sub">' + esc(c.short) + ': ' + esc(NC.money(c.price)) + ' · desde que cotiza <span class="' + cls(chg) + '">' + esc(NC.pct(chg)) + '</span></p>' + fig('hc', corpSpec(k, all), 'tall') + '</div>';
+    }
+    if (!m.sum.length) return h;
+    h += '<div class="panel"><h2 class="h3" style="margin-top:0">Semana por semana</h2><div class="scroll"><table class="tbl stack"><thead><tr><th>Semana</th>' + NC.EX_IDS.map(id => '<th>' + NC.EXCHANGES[id].idx + '</th><th class="r">Var.</th>').join('') + '</tr></thead><tbody>';
+    for (let i = m.sum.length - 1; i >= 0; i--) {
+      const s = m.sum[i];
+      h += '<tr class="click" data-act="wk-open" data-id="' + s.w + '"><td data-l="Semana"><b>' + s.w + '</b> · ' + esc(NC.fechaCorta(s.d || NC.weekDate(m.start, s.w))) + '</td>';
+      for (const id of NC.EX_IDS) {
+        const x = s[id], pv = showPhases();
+        const ph = pv ? NC.PHASES[x.f].nombre + (x.t !== x.f ? ' → ' + NC.PHASES[x.t].nombre : '') : phaseName(pubPhase(x.f));
+        h += '<td data-l="' + NC.EXCHANGES[id].idx + '"><span class="bd-' + x.b + '">' + x.n + (x.e !== x.n ? '→' + x.e : '') + ' · ' + esc(NC.BANDS[x.b].corto) + '</span><br><small class="sub">' + esc(ph + (pv && x.ev ? ' · ' + NC.EVENTS[x.ev] : '')) + '</small></td><td class="r ' + cls(x.R) + '" data-l="Variación">' + esc(NC.pct(x.R)) + '</td>';
+      }
+      h += '</tr>';
+    }
+    return h + '</tbody></table></div></div>';
+  }
+
+  function viewRanking() {
+    const m = S.market;
+    const ids = Object.keys(S.accounts).sort((a, b) => NC.totalValue(S.accounts[b], m) - NC.totalValue(S.accounts[a], m));
+    let h = '<h1 class="h1">Ranking de inversores</h1><p class="sub">Valor total de cada cuenta a los precios de hoy.</p>';
+    if (!ids.length) return h + '<div class="empty">Todavía nadie abrió una cuenta.</div>';
+    h += '<div class="panel" style="margin-top:12px"><div class="scroll"><table class="tbl stack"><thead><tr><th>#</th><th>Inversor</th><th class="r">Valor total</th><th class="r">Ed líquido</th><th class="r">En acciones</th><th class="r">Última semana</th></tr></thead><tbody>';
+    ids.forEach((id, i) => {
+      const a = S.accounts[id], tot = NC.totalValue(a, m), vh = a.vh || [];
+      const wk = vh.length > 1 && vh[vh.length - 2][1] ? vh[vh.length - 1][1] / vh[vh.length - 2][1] - 1 : 0;
+      const real = a.owner && S.names[a.owner];
+      h += '<tr' + (id === myAccId() ? ' class="me"' : '') + '><td data-l="Puesto">' + (i + 1) + '</td><td data-l="Inversor"><b>' + esc(accName(id, a)) + '</b>' + (real && real !== a.alias ? ' <small class="sub">' + esc(real) + '</small>' : '') + (!a.owner ? ' <span class="pill">manual</span>' : '') + '</td><td class="r num" data-l="Valor total"><b>' + esc(NC.money(tot)) + '</b></td><td class="r num" data-l="Ed líquido">' + esc(NC.money(a.ed)) + '</td><td class="r num" data-l="En acciones">' + esc(NC.money(NC.holdingsValue(a, m))) + '</td><td class="r ' + cls(wk) + '" data-l="Última semana">' + esc(NC.pct(wk)) + '</td></tr>';
+    });
+    return h + '</tbody></table></div></div>';
+  }
+
+  /* ================= ficha de corpo y orden a mercado ================= */
+  function renderSheet() {
+    const el = $('#sheet');
+    const m = S.market, k = S.sheet, c = m && k && m.corps[k];
+    if (!c) { el.hidden = true; el.innerHTML = ''; return; }
+    const r = weekChange(c), first = c.hist[0], since = first ? c.price / first - 1 : 0;
+    const risk = c.special === 'trauma' ? 'Defensiva (regla Trauma Team)' : 'Beta ' + String(c.beta == null ? 1 : c.beta).replace('.', ',') + ' · volatilidad propia ' + Math.round((c.idio == null ? 0.07 : c.idio) * 100) + ' %';
+    let h = '<div class="card" role="dialog" aria-modal="true" aria-labelledby="sh-t"><div class="sh-h">' + emblem(c, 56) + '<div><h2 id="sh-t">' + esc(c.short) + '</h2><div class="sub">' + esc(c.tk + ' · ' + NC.EXCHANGES[c.ex].nombre + (c.off ? ' · cotización suspendida' : '')) + '</div></div><button class="btn sm ghost x" data-act="sheet-close" aria-label="Cerrar">' + icon('x') + '</button></div>';
+    h += '<div class="blevel" style="padding:10px 0 0"><span class="big num">' + esc(NC.money(c.price)) + '</span><span class="chg ' + cls(r) + '">' + esc(NC.pct(r)) + ' en la semana</span></div><p class="sub">Desde que cotiza: <span class="' + cls(since) + '">' + esc(NC.pct(since)) + '</span></p>';
+    h += fig('sheet-' + k, corpSpec(k, false), 'small');
+    h += '<dl class="facts">' + [['Nombre', c.name], ['Rubro', NC.SECTORS[c.sector] || c.sector], ['Sede', c.sede], ['Funcionario jefe', c.jefe], ['Rostro', c.rostro], ['Empleados', c.emp], ['Perfil de riesgo', risk], ['Rivales', (c.riv || []).map(x => m.corps[x] ? m.corps[x].short : x).concat(c.rivx || []).join(', ')]].filter(f => f[1]).map(f => '<div><dt>' + f[0] + '</dt><dd>' + esc(f[1]) + '</dd></div>').join('') + '</dl>';
+    if (c.desc) h += '<p>' + esc(c.desc) + '</p>';
+    h += tradeBox(k);
+    if (isAdmin()) h += '<div class="btns"><button class="btn yel" data-act="corp-edit" data-id="' + esc(k) + '">Editar corpo</button></div>';
+    h += '</div>';
+    el.innerHTML = h; el.hidden = false;
+  }
+  function tradeBox(k) {
+    const m = S.market, c = m.corps[k], id = myAccId();
+    let h = '<div class="panel" style="margin-top:14px"><h3 class="h3" style="margin-top:0">Operar a mercado</h3>';
+    if (!id) return h + '<p class="sub">Para operar necesitás una cuenta. <a href="#cuenta" data-act="sheet-close">Abrila en «Mi cuenta»</a>.</p></div>';
+    const a = S.accounts[id], p = (a.pos || {})[k], q = p ? p.q : 0;
+    h += '<p class="sub">Tenés ' + NC.num0(q) + ' títulos' + (q ? ' (costo promedio ' + esc(NC.num2(p.c / q)) + ' Ed)' : '') + ' y ' + esc(NC.money(a.ed)) + ' líquidos.</p>';
+    if (id !== S.me.id && !S.me.owner) return h + '<p class="sub">Esta cuenta la opera la Mano Negra.</p></div>';
+    if (c.off) return h + '<p class="err">La cotización está suspendida.</p></div>';
+    if (!m.cfg.open && !S.me.owner) return h + '<p class="err">El mercado está cerrado. Esperá a que la Mano Negra lo abra.</p></div>';
+    h += '<div class="seg" role="group" aria-label="Tipo de orden"><button data-act="tf-side" data-id="C" aria-pressed="' + (S.tf.side === 'C') + '">Comprar</button><button data-act="tf-side" data-id="V" aria-pressed="' + (S.tf.side === 'V') + '">Vender</button></div>';
+    h += '<label class="f" for="tf-q">Cantidad de títulos</label><div class="qty"><input type="number" id="tf-q" min="1" step="1" inputmode="numeric" value="' + esc(S.tf.q) + '"><button class="btn sm" data-act="tf-max">Máximo</button></div>';
+    h += '<p class="tsum" id="tf-sum">' + esc(tradeSummary(k)) + '</p><p class="err" id="tf-err">' + esc(S.tf.err || '') + '</p>';
+    h += '<div class="btns"><button class="btn red" data-act="tf-go" data-id="' + esc(k) + '"' + (S.busy ? ' disabled' : '') + '>' + (S.tf.side === 'C' ? 'Comprar a mercado' : 'Vender a mercado') + '</button></div></div>';
+    return h;
+  }
+  function tradeSummary(k) {
+    const m = S.market, c = m.corps[k], id = myAccId(); if (!id) return '';
+    const a = S.accounts[id], q = Math.floor(parseNum(S.tf.q)), fee = (Number(m.cfg.fee) || 0) / 100;
+    if (!(q > 0)) return 'Poné una cantidad entera mayor que cero.';
+    if (S.tf.side === 'C') { const cost = q * c.price * (1 + fee); return 'Pagás ' + NC.money(cost) + (fee ? ' (incluye ' + NC.num2(fee * 100) + ' % de comisión)' : '') + ' · te quedan ' + NC.money(a.ed - cost); }
+    const got = q * c.price * (1 - fee); return 'Cobrás ' + NC.money(got) + (fee ? ' (descontada la comisión)' : '') + ' · quedás con ' + NC.money(a.ed + got);
+  }
+  async function doTrade(accId, k, side, q) {
+    const acc = S.accounts[accId], m = S.market;
+    const na = NC.trade(acc, m, k, side, q, accId === S.me.id ? null : 'mn');
+    await dupd('accounts/' + accId, { ed: na.ed, pos: na.pos, log: na.log, upd: Date.now() });
+    const c = m.corps[k];
+    return (side === 'C' ? 'Compraste ' : 'Vendiste ') + NC.num0(Math.floor(q)) + ' de ' + c.tk + ' a ' + NC.money(c.price) + '.';
+  }
+
+  /* ================= Mano Negra ================= */
+  function viewMano() {
+    const t = S.adminTab;
+    let h = '<h1 class="h1">Panel de la Mano Negra</h1><p class="sub">Vos movés los hilos: tirás la semana, editás lo que haga falta y lo publicás para la mesa.</p>';
+    h += '<div class="subtabs" role="group" aria-label="Secciones del panel" style="margin-top:12px">' + [['semana', 'Semana'], ['cuentas', 'Cuentas'], ['corpos', 'Corpos'], ['ajustes', 'Ajustes'], ['reglas', 'Reglas']].map(s => '<button data-act="atab" data-id="' + s[0] + '" aria-pressed="' + (t === s[0]) + '">' + s[1] + '</button>').join('') + '</div>';
+    if (t === 'semana') h += S.draft ? draftEditor() : genPanel();
+    else if (t === 'cuentas') h += accountsPanel();
+    else if (t === 'corpos') h += corpsPanel();
+    else if (t === 'ajustes') h += settingsPanel();
+    else h += rulesPanel();
+    return h;
+  }
+  function genPanel() {
+    const m = S.market, n = m.week + 1;
+    let h = '<section class="panel mn"><h2 class="h2">Tirar la semana ' + n + '</h2><p class="sub">' + esc(NC.fechaLarga(NC.weekDate(m.start, n))) + '. Cada bolsa tira 1d60; la fase del ciclo, la deriva, el contagio y los arrastres modifican la tirada. Un 1 natural siempre es catástrofe y un 60 natural siempre es euforia.</p>';
+    h += '<div class="dgrid" style="margin-top:12px">' + NC.EX_IDS.map(id => {
+      const e = m.ex[id];
+      const mods = [['Fase (' + NC.PHASES[e.phase].nombre + ', ' + (e.pw || 0) + ' sem.)', NC.phaseMod(e)], ['Deriva corporativa', Number(m.cfg.drift) || 0]];
+      if (e.pend) mods.push([e.pendWhy || 'Arrastre', e.pend]);
+      return '<div class="dex"><h3>' + NC.EXCHANGES[id].nombre + '</h3><ul class="mods">' + mods.map(x => '<li><span>' + esc(x[0]) + '</span><b>' + sign(x[1]) + '</b></li>').join('') + '<li><span>Contagio de la otra bolsa</span><b>según su tirada (±2)</b></li></ul>' +
+        '<div class="row"><div><label class="f" for="g-f-' + id + '">Forzar tirada natural</label><input type="number" id="g-f-' + id + '" min="1" max="60" placeholder="Al azar"></div><div><label class="f" for="g-x-' + id + '">Modificador extra</label><input type="number" id="g-x-' + id + '" min="-20" max="20" value="0"></div></div></div>';
+    }).join('') + '</div>';
+    h += '<div class="btns"><button class="btn red" data-act="gen"' + (S.busy ? ' disabled' : '') + '>Tirar 1d60 y armar el borrador</button></div><p class="hint">El borrador lo ves solo vos. Nada cambia para los jugadores hasta que lo publiques.</p></section>';
+    if (m.week) h += '<section class="panel"><h2 class="h3" style="margin-top:0">Última semana publicada: ' + m.week + '</h2><p class="sub">Si te equivocaste, podés deshacerla desde Ajustes.</p><div class="btns"><a class="btn" href="#noticiero">Ver el noticiero</a></div></section>';
+    return h;
+  }
+  function draftEditor() {
+    const m = S.market, d = S.draft;
+    if (d.week !== m.week + 1) return '<section class="panel mn"><h2 class="h2">El borrador quedó viejo</h2><p>Es de la semana ' + d.week + ' pero la próxima es la ' + (m.week + 1) + '.</p><div class="btns"><button class="btn danger" data-act="draft-discard">Descartar borrador</button></div></section>';
+    let h = '<section class="panel mn"><h2 class="h2">Borrador · Semana ' + d.week + '</h2><p class="sub">' + esc(NC.fechaLarga(d.date)) + '. Solo vos lo ves. Ajustá variaciones y textos, y publicá cuando esté listo.' + (S.draftDirty ? ' Guardando…' : '') + '</p>';
+    h += '<div class="dgrid" style="margin-top:12px">' + NC.EX_IDS.map(id => {
+      const x = d.ex[id];
+      return '<div class="dex"><h3>' + NC.EXCHANGES[id].nombre + '</h3><div style="display:flex;gap:12px;align-items:center">' + die(x.n, x.e, x.b) + '<p style="margin:0;font:600 15px/1.35 var(--cond)">' + esc(NC.BANDS[x.b].nombre + ' ' + x.int) + '<br>' + esc(NC.EVENTS[x.ev] || x.ev) + '</p></div>' +
+        '<ul class="mods"><li><span>Tirada natural</span><b>' + x.n + '</b></li>' + (x.mods || []).map(mm => '<li><span>' + esc(mm.label) + '</span><b>' + sign(mm.v) + '</b></li>').join('') + '<li><span>Tirada efectiva</span><b>' + x.e + '</b></li></ul>' +
+        '<div class="row"><div><label class="f" for="dx-R-' + id + '">Variación del índice (%)</label><input type="number" step="0.01" id="dx-R-' + id + '" data-dx="R" data-ex="' + id + '" value="' + (x.R * 100).toFixed(2) + '"></div>' +
+        '<div><label class="f" for="dx-to-' + id + '">Fase siguiente</label><select id="dx-to-' + id + '" data-dx="to" data-ex="' + id + '">' + Object.keys(NC.PHASES).map(p => '<option value="' + p + '"' + (x.to === p ? ' selected' : '') + '>' + NC.PHASES[p].nombre + '</option>').join('') + '</select></div></div>' +
+        '<p class="hint">Nivel nuevo: <b id="lv-' + id + '">' + esc(NC.num2(x.level)) + '</b> puntos. Si cambiás el índice, las corpos de esta bolsa se ajustan según su beta (salvo las que edites a mano).</p></div>';
+    }).join('') + '</div>';
+    h += '<h3 class="h3">Corpos</h3><div class="scroll"><table class="tbl"><thead><tr><th>Corpo</th><th class="r">Tirada</th><th class="r">Variación %</th><th class="r">Precio nuevo</th></tr></thead><tbody>';
+    for (const k of m.order) {
+      const o = d.corps[k], c = m.corps[k]; if (!o || !c) continue;
+      h += '<tr><td><span class="tk">' + emblem(c, 24) + esc(c.tk) + '</span>' + (o.fac ? ' <span class="pill">facción ' + esc(NC.pct(o.fac)) + '</span>' : '') + (o.riv ? ' <span class="pill">rival ' + esc(NC.pct(o.riv)) + '</span>' : '') + '</td><td class="r">' + o.n + '</td><td class="r"><input class="sm" type="number" step="0.1" data-dc="' + esc(k) + '" value="' + (o.r * 100).toFixed(2) + '" aria-label="Variación de ' + esc(c.tk) + '"></td><td class="r num" id="pr-' + esc(k) + '">' + esc(NC.num2(o.price)) + '</td></tr>';
+    }
+    h += '</tbody></table></div>';
+    const nw = d.news || {};
+    h += '<h3 class="h3">Noticiero</h3><p class="hint">Los textos se escribieron con los números de la tirada. Si cambiaste porcentajes, tocá «Reescribir con los números nuevos» (pisa lo que hayas editado a mano).</p>';
+    h += '<label class="f" for="dn-intro">Apertura</label><textarea id="dn-intro" data-dn="news.intro">' + esc(nw.intro) + '</textarea>';
+    (nw.items || []).forEach((it, i) => {
+      h += '<fieldset><legend>' + esc(it.tag) + '</legend><label class="f" for="dn-t-' + i + '">Título</label><input type="text" id="dn-t-' + i + '" data-dn="news.items.' + i + '.title" value="' + esc(it.title) + '"><label class="f" for="dn-b-' + i + '">Texto</label><textarea id="dn-b-' + i + '" data-dn="news.items.' + i + '.body">' + esc(it.body) + '</textarea></fieldset>';
+    });
+    (nw.street || []).forEach((s, i) => {
+      h += '<fieldset><legend>Impacto en la calle ' + (i + 1) + '</legend><label class="f" for="ds-t-' + i + '">Qué pasa</label><textarea id="ds-t-' + i + '" data-dn="news.street.' + i + '.text">' + esc(s.text) + '</textarea><label class="f" for="ds-f-' + i + '">Para la mesa</label><input type="text" id="ds-f-' + i + '" data-dn="news.street.' + i + '.fx" value="' + esc(s.fx) + '"></fieldset>';
+    });
+    (d.hooks || []).forEach((g, i) => { h += '<label class="f" for="dh-' + i + '">Gancho ' + (i + 1) + ' (solo vos)</label><textarea id="dh-' + i + '" data-dn="hooks.' + i + '">' + esc(g) + '</textarea>'; });
+    h += '<label class="f" for="dn-outro">Cierre</label><textarea id="dn-outro" data-dn="news.outro">' + esc(nw.outro) + '</textarea><label class="f" for="dn-sp">Auspicio</label><input type="text" id="dn-sp" data-dn="news.sponsor" value="' + esc(nw.sponsor) + '">';
+    h += '<div class="btns"><button class="btn red" data-act="publish"' + (S.busy ? ' disabled' : '') + '>Publicar semana ' + d.week + '</button><button class="btn" data-act="draft-regen">Reescribir con los números nuevos</button><button class="btn" data-act="draft-newtext">Otra versión de los textos</button><button class="btn" data-act="draft-reroll">Volver a tirar</button><button class="btn danger" data-act="draft-discard">Descartar</button></div>' + (S.busy ? '<p class="hint">' + esc(S.busy) + '</p>' : '') + '</section>';
+    return h;
+  }
+  function accountsPanel() {
+    const m = S.market, ids = Object.keys(S.accounts).sort((a, b) => accName(a, S.accounts[a]).localeCompare(accName(b, S.accounts[b])));
+    let h = '<section class="panel mn"><h2 class="h2">Cuentas</h2><p class="sub">Ajustá Ed y títulos de cualquiera, u operá a mercado por una cuenta.</p>';
+    if (!ids.length) h += '<p class="empty">Todavía no hay cuentas.</p>';
+    else {
+      h += '<div class="scroll"><table class="tbl stack"><thead><tr><th>Inversor</th><th>Tipo</th><th class="r">Ed líquido</th><th class="r">Valor total</th><th></th></tr></thead><tbody>';
+      for (const id of ids) { const a = S.accounts[id]; h += '<tr' + (S.editAcc === id ? ' class="me"' : '') + '><td data-l="Inversor"><b>' + esc(accName(id, a)) + '</b>' + (a.owner && S.names[a.owner] && S.names[a.owner] !== a.alias ? ' <small class="sub">' + esc(S.names[a.owner]) + '</small>' : '') + '</td><td data-l="Tipo">' + (a.owner ? 'Jugador' : 'Manual') + '</td><td class="r num" data-l="Ed líquido">' + esc(NC.money(a.ed)) + '</td><td class="r num" data-l="Valor total">' + esc(NC.money(NC.totalValue(a, m))) + '</td><td class="r" data-l=""><button class="btn sm" data-act="acc-edit" data-id="' + esc(id) + '">Editar</button></td></tr>'; }
+      h += '</tbody></table></div>';
+    }
+    const free = S.users.filter(u => !S.accounts[u.id]);
+    if (free.length) h += '<h3 class="h3">Usuarios sin cuenta</h3><p class="hint">Están en usuarios.txt pero todavía no abrieron su cuenta. Podés abrírsela vos para cargarle Ed y títulos antes de la sesión.</p><div class="btns">' + free.map(u => '<button class="btn sm" data-act="acc-open" data-id="' + esc(u.id) + '">Abrir cuenta de ' + esc(u.name) + (u.role === 'mano' ? ' (Mano Negra)' : '') + '</button>').join('') + '</div>';
+    h += '<form id="f-newacc"><h3 class="h3">Nueva cuenta manual</h3><p class="hint">Para alguien que no tiene usuario en usuarios.txt: la operás vos y la puede seguir desde «Mi cuenta».</p><div class="row"><div><label class="f" for="na-alias">Alias</label><input type="text" id="na-alias" maxlength="32" required></div><div><label class="f" for="na-ed">Ed inicial</label><input type="number" id="na-ed" min="0" step="1" value="' + esc(m.cfg.startEd) + '"></div></div><div class="btns"><button class="btn yel" type="submit">Crear cuenta</button></div></form></section>';
+    const id = S.editAcc, a = id && S.accounts[id];
+    if (a) {
+      h += '<section class="panel mn" id="acc-ed"><h2 class="h2">Editar: ' + esc(accName(id, a)) + '</h2>';
+      h += '<form id="f-accedit"><div class="row"><div><label class="f" for="ae-alias">Alias</label><input type="text" id="ae-alias" maxlength="32" value="' + esc(a.alias || '') + '"></div><div><label class="f" for="ae-ed">Ed líquido</label><input type="number" id="ae-ed" step="0.01" value="' + esc(Number(a.ed || 0).toFixed(2)) + '"></div></div>';
+      h += '<h3 class="h3">Títulos</h3><div class="row">' + m.order.filter(k => m.corps[k]).map(k => { const p = (a.pos || {})[k]; return '<div><label class="f" for="ae-q-' + esc(k) + '">' + esc(m.corps[k].tk) + ' <span class="sub">(' + esc(NC.num2(m.corps[k].price)) + ')</span></label><input type="number" id="ae-q-' + esc(k) + '" data-aq="' + esc(k) + '" min="0" step="1" value="' + (p ? p.q : 0) + '"></div>'; }).join('') + '</div>';
+      h += '<p class="hint">Si subís títulos, se suman al costo al precio actual. Cada ajuste queda en los movimientos de la cuenta.</p><div class="btns"><button class="btn yel" type="submit">Guardar ajustes</button><button class="btn ghost" type="button" data-act="acc-close">Cerrar</button></div></form>';
+      h += '<form id="f-acctrade"><h3 class="h3">Operar a mercado por esta cuenta</h3><div class="row"><div><label class="f" for="at-k">Corpo</label><select id="at-k">' + m.order.filter(k => m.corps[k] && !m.corps[k].off).map(k => '<option value="' + esc(k) + '">' + esc(m.corps[k].tk + ' · ' + NC.num2(m.corps[k].price) + ' Ed') + '</option>').join('') + '</select></div><div><label class="f" for="at-s">Orden</label><select id="at-s"><option value="C">Comprar</option><option value="V">Vender</option></select></div><div><label class="f" for="at-q">Títulos</label><input type="number" id="at-q" min="1" step="1" value="1"></div></div><div class="btns"><button class="btn" type="submit">Ejecutar a mercado</button></div></form>';
+      h += logHTML(a) + '</section>';
+    }
+    return h;
+  }
+  function corpsPanel() {
+    const m = S.market;
+    let h = '<section class="panel mn"><h2 class="h2">Corpos</h2><p class="sub">Editá datos, imagen y perfil de riesgo, suspendé la cotización o sumá corpos nuevas.</p><div class="btns"><button class="btn yel" data-act="corp-new">Nueva corpo</button></div>';
+    h += '<div class="scroll" style="margin-top:10px"><table class="tbl stack"><thead><tr><th>Corpo</th><th>Bolsa</th><th class="r">Precio</th><th class="r">Tenedores</th><th></th></tr></thead><tbody>';
+    for (const k of m.order) {
+      const c = m.corps[k]; if (!c) continue;
+      const holders = Object.values(S.accounts).filter(a => a.pos && a.pos[k] && a.pos[k].q > 0).length;
+      h += '<tr><td data-l="Corpo"><span class="tk">' + emblem(c, 28) + '<span><b>' + esc(c.short) + '</b> <small class="sub">' + esc(c.tk) + '</small>' + (c.off ? ' <span class="pill">suspendida</span>' : '') + '</span></span></td><td data-l="Bolsa">' + NC.EXCHANGES[c.ex].idx + '</td><td class="r num" data-l="Precio">' + esc(NC.num2(c.price)) + '</td><td class="r" data-l="Tenedores">' + holders + '</td><td class="r" data-l=""><div class="btnrow"><button class="btn sm" data-act="corp-edit" data-id="' + esc(k) + '">Editar</button><button class="btn sm" data-act="corp-off" data-id="' + esc(k) + '">' + (c.off ? 'Reactivar' : 'Suspender') + '</button>' + (holders || !c.custom ? '' : '<button class="btn sm danger" data-act="corp-del" data-id="' + esc(k) + '">Borrar</button>') + '</div></td></tr>';
+    }
+    h += '</tbody></table></div></section>';
+    if (S.corpForm) h += corpForm();
+    return h;
+  }
+  function corpForm() {
+    const f = S.corpForm, m = S.market, isNew = !f.id;
+    const opt = (o, v) => Object.keys(o).map(k => '<option value="' + k + '"' + (k === v ? ' selected' : '') + '>' + esc(typeof o[k] === 'string' ? o[k] : o[k].nombre) + '</option>').join('');
+    let h = '<section class="panel mn" id="corp-form"><h2 class="h2">' + (isNew ? 'Nueva corpo' : 'Editar ' + esc(f.short || f.name)) + '</h2><p class="sub">Con estos datos el noticiero arma la narrativa: rubro, rostro, productos, instalaciones, barrio y rivales.</p><form id="f-corp">';
+    h += '<div class="row"><div><label class="f" for="cf-name">Nombre completo *</label><input type="text" id="cf-name" maxlength="60" required value="' + esc(f.name || '') + '"></div>' +
+      '<div><label class="f" for="cf-short">Nombre corto *</label><input type="text" id="cf-short" maxlength="24" required value="' + esc(f.short || '') + '"></div>' +
+      '<div><label class="f" for="cf-tk">Ticker * (2 a 6)</label><input type="text" id="cf-tk" maxlength="6" required value="' + esc(f.tk || '') + '"' + (isNew ? '' : ' readonly') + '></div>' +
+      '<div><label class="f" for="cf-ex">Bolsa *</label><select id="cf-ex">' + NC.EX_IDS.map(id => '<option value="' + id + '"' + (f.ex === id ? ' selected' : '') + '>' + NC.EXCHANGES[id].nombre + '</option>').join('') + '</select></div>' +
+      '<div><label class="f" for="cf-sector">Rubro *</label><select id="cf-sector">' + opt(NC.SECTORS, f.sector || 'otro') + '</select></div>' +
+      '<div><label class="f" for="cf-risk">Perfil de riesgo *</label><select id="cf-risk"><option value="">Personalizado (ver avanzado)</option>' + opt(NC.RISK, f.risk || '') + '</select></div>' +
+      (isNew ? '<div><label class="f" for="cf-p0">Precio inicial (Ed) *</label><input type="number" id="cf-p0" min="1" step="0.01" required value="' + esc(f.p0 || 50) + '"></div>' : '') +
+      '<div><label class="f" for="cf-sede">Sede</label><input type="text" id="cf-sede" maxlength="60" value="' + esc(f.sede || '') + '"></div>' +
+      '<div><label class="f" for="cf-jefe">Funcionario jefe</label><input type="text" id="cf-jefe" maxlength="60" value="' + esc(f.jefe || '') + '"></div>' +
+      '<div><label class="f" for="cf-rostro">Rostro</label><input type="text" id="cf-rostro" maxlength="60" value="' + esc(f.rostro || '') + '"></div>' +
+      '<div><label class="f" for="cf-emp">Empleados</label><input type="text" id="cf-emp" maxlength="40" value="' + esc(f.emp || '') + '"></div>' +
+      '<div><label class="f" for="cf-barrio">Barrio de Night City donde opera</label><select id="cf-barrio">' + NC.BARRIOS.map(b => '<option' + (f.barrio === b ? ' selected' : '') + '>' + esc(b) + '</option>').join('') + '</select></div></div>';
+    h += '<label class="f" for="cf-prod">Productos o servicios (separados por coma)</label><input type="text" id="cf-prod" maxlength="300" placeholder="Por ejemplo: implantes oculares, lentes de combate" value="' + esc((f.prod || []).join(', ')) + '">';
+    h += '<label class="f" for="cf-act">Instalaciones o activos (separados por coma)</label><input type="text" id="cf-act" maxlength="300" placeholder="Por ejemplo: su planta de Heywood, su torre del centro" value="' + esc((f.act || []).join(', ')) + '">';
+    h += '<label class="f">Rivales en la bolsa</label><div class="row">' + m.order.filter(k => m.corps[k] && k !== f.id).map(k => '<label class="chk"><input type="checkbox" data-riv="' + esc(k) + '"' + ((f.riv || []).includes(k) ? ' checked' : '') + '>' + esc(m.corps[k].tk) + '</label>').join('') + '</div>';
+    h += '<label class="f" for="cf-rivx">Rivales fuera de la bolsa (separados por coma)</label><input type="text" id="cf-rivx" maxlength="200" value="' + esc((f.rivx || []).join(', ')) + '">';
+    h += '<label class="f" for="cf-desc">Descripción *</label><textarea id="cf-desc" maxlength="900" required>' + esc(f.desc || '') + '</textarea>';
+    h += '<div class="row"><div><label class="f" for="cf-color">Color del emblema</label><input type="text" id="cf-color" maxlength="9" placeholder="#c8001a" value="' + esc(f.color || '') + '"></div><div><label class="f" for="cf-glyph">Símbolo (1 a 3 letras)</label><input type="text" id="cf-glyph" maxlength="3" value="' + esc(f.glyph || '') + '"></div></div>';
+    h += '<label class="f" for="cf-img">Imagen o logo propio</label><input type="file" id="cf-img" accept="image/png,image/jpeg,image/webp,image/gif"><p class="hint">Se achica a 112 px y se guarda dentro de la base.</p><div class="preview">' + emblem(f, 56) + '<span class="hint" id="cf-imgmsg">' + (f.img || f.imgData ? 'Tiene imagen propia.' : 'Sin imagen: se usa el emblema generado.') + '</span>' + (f.img || f.imgData ? ' <button class="btn sm ghost" type="button" data-act="corp-noimg">Quitar imagen</button>' : '') + '</div>';
+    h += '<details' + (f.risk ? '' : ' open') + '><summary>Avanzado: cómo se mueve en el mercado</summary><div class="row"><div><label class="f" for="cf-beta">Beta (sensibilidad a su bolsa)</label><input type="number" id="cf-beta" step="0.05" value="' + esc(f.beta == null ? 1 : f.beta) + '"></div><div><label class="f" for="cf-xb">Beta cruzada (a la otra bolsa)</label><input type="number" id="cf-xb" step="0.05" value="' + esc(f.xb || 0) + '"></div><div><label class="f" for="cf-idio">Volatilidad propia (%)</label><input type="number" id="cf-idio" step="0.5" min="0" max="40" value="' + esc(((f.idio == null ? 0.07 : f.idio) * 100).toFixed(1)) + '"></div></div><label class="chk"><input type="checkbox" id="cf-tt"' + (f.special === 'trauma' ? ' checked' : '') + '> Usar la regla defensiva de Trauma Team (sube en Bear y solo cae por debajo del umbral)</label></details>';
+    h += '<div class="btns"><button class="btn yel" type="submit"' + (S.busy ? ' disabled' : '') + '>' + (isNew ? 'Crear corpo' : 'Guardar cambios') + '</button><button class="btn ghost" type="button" data-act="corp-cancel">Cancelar</button></div><p class="err" id="cf-err"></p></form></section>';
+    return h;
+  }
+  function settingsPanel() {
+    const m = S.market, c = m.cfg;
+    let h = '<section class="panel mn"><h2 class="h2">Ajustes del mercado</h2><form id="f-cfg"><div class="row">' +
+      '<div><label class="f" for="cg-start">Ed para cuentas nuevas</label><input type="number" id="cg-start" min="0" step="1" value="' + esc(c.startEd) + '"></div>' +
+      '<div><label class="f" for="cg-fee">Comisión por operación (%)</label><input type="number" id="cg-fee" min="0" max="20" step="0.1" value="' + esc(c.fee) + '"></div>' +
+      '<div><label class="f" for="cg-tt">Trauma Team solo cae con tirada ≤</label><input type="number" id="cg-tt" min="0" max="40" step="1" value="' + esc(c.ttT) + '"></div>' +
+      '<div><label class="f" for="cg-drift">Deriva corporativa (mod. al d60)</label><input type="number" id="cg-drift" min="-5" max="5" step="1" value="' + esc(c.drift) + '"></div>' +
+      '<div><label class="f" for="cg-date">Fecha de la semana 0</label><input type="date" id="cg-date" value="' + esc(m.start) + '"></div></div>' +
+      '<label class="chk"><input type="checkbox" id="cg-open"' + (c.open ? ' checked' : '') + '> Mercado abierto (los jugadores pueden comprar y vender)</label>' +
+      '<label class="chk"><input type="checkbox" id="cg-cont"' + (c.contagion !== false ? ' checked' : '') + '> Contagio entre bolsas (±2 según la tirada de la otra)</label>' +
+      '<label class="chk"><input type="checkbox" id="cg-phase"' + (c.showPhase ? ' checked' : '') + '> Mostrar a los jugadores la fase de Wyckoff (acumulación o distribución)</label>' +
+      '<div class="btns"><button class="btn yel" type="submit">Guardar ajustes</button></div></form></section>';
+    h += '<section class="panel"><h2 class="h3" style="margin-top:0">Vista</h2><p class="sub">Mirá la bolsa como la ve un jugador, sin fases ocultas ni ganchos.</p><div class="btns"><button class="btn" data-act="as-player">Ver como jugador</button></div></section>';
+    h += '<section class="panel"><h2 class="h3" style="margin-top:0">Respaldo</h2><p class="sub">El plan gratis de Firebase no guarda copias automáticas. Descargá un respaldo después de cada sesión: incluye el mercado, los noticieros, los ganchos y todas las cuentas.</p>' + restoreHTML() + '</section>';
+    h += '<section class="panel"><h2 class="h3" style="margin-top:0;color:var(--down)">Zona peligrosa</h2>';
+    h += '<p class="sub">Deshacer devuelve índices y precios a la semana anterior y borra su noticiero. Las operaciones que hicieron los jugadores se mantienen.</p><div class="btns"><button class="btn danger" data-act="undo"' + (m.week ? '' : ' disabled') + '>Deshacer la semana ' + m.week + '</button></div>';
+    h += '<p class="sub" style="margin-top:14px">Reiniciar vuelve a cargar las corpos del manual, borra todas las semanas y arranca un mercado nuevo.</p><div class="btns"><button class="btn danger" data-act="reset">Reiniciar el mercado…</button></div></section>';
+    return h;
+  }
+  function rulesPanel() {
+    return '<section class="panel"><h2 class="h2">Cómo funciona el motor</h2>' +
+      '<p><b>1d60 por bolsa.</b> 1–10 Bear market duro, 11–20 Bear market, 21–40 Lateral, 41–50 Bull market, 51–60 Bull market duro. Dentro de cada banda el número importa: un 1 es una catástrofe (el índice cae entre 10 y 16 %), un 10 es una caída de 3 a 4 %, un 20 apenas un 1 % y un 60 una euforia de 7 a 11 %. Las caídas son más violentas que las subas, como en los mercados reales, y la volatilidad acumulada decide dónde cae cada semana dentro de ese rango.</p>' +
+      '<p><b>Modificadores.</b> La tirada natural se ajusta con la fase del ciclo, la deriva corporativa (+2 por defecto, la inflación de la reconstrucción), el contagio de la otra bolsa (±2) y los arrastres de eventos de la semana anterior. Un 1 natural siempre es catástrofe y un 60 natural siempre es euforia.</p>' +
+      '<p><b>Ciclo de Wyckoff.</b> Cada bolsa está en Acumulación, Tendencia alcista, Distribución o Tendencia bajista. Las tendencias suman o restan 4 al d60 y se cansan con el tiempo; los rangos acumulan presión de ruptura. Eventos: spring (sacudida que rebota), signo de fuerza (ruptura alcista), clímax comprador (techo eufórico), upthrust (trampa alcista), signo de debilidad (ruptura bajista), clímax vendedor (capitulación que suele marcar el piso) y rebote del gato muerto. En 20.000 semanas simuladas, las alzas duran unas 8 semanas, las bajas unas 6 y los rangos unas 4.</p>' +
+      '<p><b>Corpos.</b> Cada corpo tira su propio 1d60 (su noticia de la semana) y se mueve según su beta con su bolsa más ese golpe propio. Las tres facciones de Arasaka compiten: la que mejor tira le saca valor a la que peor tira. Una tirada extrema de una corpo golpea a un rival.</p>' +
+      '<p><b>Trauma Team.</b> Sube un poco en los Bear, algo más en los Bull y solo cae cuando la tirada efectiva de su bolsa es igual o menor al umbral (10 por defecto, configurable en Ajustes). Cuando cae, lo hace a un 40 % de lo que cae su bolsa.</p>' +
+      '<p><b>Volatilidad.</b> Después de semanas violentas, las siguientes también se mueven más (índice del pánico).</p></section>';
+  }
+
+  function restoreHTML(noBackup) {
+    return '<div class="btns">' + (noBackup ? '' : '<button class="btn" data-act="backup"' + (S.busy ? ' disabled' : '') + '>Descargar respaldo</button>') +
+      '<label class="btn ghost" for="rs-file">Restaurar un respaldo…</label><input type="file" id="rs-file" accept="application/json,.json" hidden></div>' +
+      (S.busy ? '<p class="hint">' + esc(S.busy) + '</p>' : '');
+  }
+  function viewInit() {
+    if (!S.me.owner) return '<div class="gate"><h1 class="h1">La bolsa todavía no abrió</h1><p>La Mano Negra tiene que inicializar el mercado. Volvé en un rato.</p></div>';
+    return '<div class="gate" style="text-align:left"><h1 class="h1">Abrir la bolsa de Night City</h1><p class="sub">Se cargan las 3 facciones de Arasaka y las 11 corpos del manual (págs. 267–282), repartidas entre la Bolsa Arasaka y la Bolsa Militech.</p>' +
+      '<form id="f-init" class="panel mn"><div class="row"><div><label class="f" for="in-pre">Semanas de historia previa</label><input type="number" id="in-pre" min="0" max="26" step="1" value="6"></div>' +
+      '<div><label class="f" for="in-date">Fecha de la semana 0</label><input type="date" id="in-date" value="2045-01-23"></div>' +
+      '<div><label class="f" for="in-ed">Ed para cada cuenta nueva</label><input type="number" id="in-ed" min="0" step="1" value="2000"></div></div>' +
+      '<p class="hint">La historia previa se simula con el mismo motor, para que los gráficos y el noticiero arranquen con contexto.</p><div class="btns"><button class="btn red" type="submit"' + (S.busy ? ' disabled' : '') + '>Abrir la bolsa</button></div>' + (S.busy ? '<p class="hint">' + esc(S.busy) + '</p>' : '') + '</form>' +
+      '<section class="panel"><h2 class="h3" style="margin-top:0">¿Tenés un respaldo?</h2><p class="sub">Si la base se vació o cambiaste de proyecto de Firebase, cargá el último respaldo descargado y la bolsa sigue donde estaba.</p>' + restoreHTML(true) + '</section></div>';
+  }
+  function viewLogin() {
+    return '<div class="gate"><h1 class="h1">Entrá a la bolsa</h1><p>Usá el usuario y la contraseña que te pasó la Mano Negra.</p>' +
+      '<form id="f-login" class="panel" style="text-align:left" autocomplete="on"><label class="f" for="lg-u">Usuario</label><input type="text" id="lg-u" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="32" required>' +
+      '<label class="f" for="lg-p">Contraseña</label><input type="password" id="lg-p" name="password" autocomplete="current-password" maxlength="64" required>' +
+      '<div class="btns"><button class="btn red" type="submit"' + (S.busy ? ' disabled' : '') + '>Entrar</button></div>' + (S.loginErr ? '<p class="err" role="alert">' + esc(S.loginErr) + '</p>' : '') + '</form></div>';
+  }
+
+  /* ================= render ================= */
+  let rq = false, deferred = false;
+  function editing() {
+    const ae = document.activeElement;
+    return ae && ae.closest && ae.closest('#main,#sheet') && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && !['checkbox', 'file', 'radio'].includes(ae.type);
+  }
+  function scheduleRender() {
+    if (rq) return; rq = true;
+    requestAnimationFrame(() => { rq = false; if (editing()) { deferred = true; renderChrome(); return; } render(); });
+  }
+  document.addEventListener('focusout', () => { if (deferred) setTimeout(() => { if (!editing() && deferred) { deferred = false; render(); } }, 0); });
+  function render() {
+    CH.clear();
+    renderChrome();
+    const main = $('#main');
+    let h;
+    if (S.mode === 'loading') h = '<div class="loading">' + (S.timeout ? 'La bolsa todavía no responde. Puede ser la conexión: los datos van a aparecer apenas llegue la señal.' : 'Conectando con la bolsa de Night City…') + '</div>';
+    else if (S.mode === 'login') h = viewLogin();
+    else if (S.mode === 'fatal') h = '<div class="gate"><h1 class="h1">No pudimos abrir la bolsa</h1><p>' + esc(S.err) + '</p><div class="btns" style="justify-content:center"><button class="btn red" data-act="reload">Reintentar</button></div></div>';
+    else if (!S.mLoaded) h = '<div class="loading">' + (S.timeout ? 'La bolsa todavía no responde. Los datos pueden estar desactualizados o tardar en llegar.' : 'Conectando con la bolsa de Night City…') + '</div>';
+    else if (S.err && !S.market) h = '<div class="gate"><h1 class="h1">No pudimos leer la bolsa</h1><p>' + esc(S.err) + '</p></div>';
+    else if (!S.market) h = viewInit();
+    else {
+      if (S.tab === 'mano-negra' && !S.me.owner) S.tab = 'mercado';
+      h = S.tab === 'noticiero' ? viewNoticiero() : S.tab === 'cuenta' ? viewCuenta() : S.tab === 'historial' ? viewHistorial() : S.tab === 'ranking' ? viewRanking() : S.tab === 'mano-negra' ? (S.asPlayer ? '<div class="gate"><h1 class="h1">Estás viendo como jugador</h1><div class="btns" style="justify-content:center"><button class="btn yel" data-act="as-player">Volver a la Mano Negra</button></div></div>' : viewMano()) : viewMercado();
+    }
+    main.innerHTML = h;
+    renderSheet();
+    mountCharts();
+  }
+
+  /* ================= acciones de la Mano Negra ================= */
+  function weekDocOf(d, undo) {
+    const ex = {};
+    for (const id of NC.EX_IDS) { const x = d.ex[id]; ex[id] = { n: x.n, mods: x.mods, tot: x.tot, e: x.e, b: x.b, int: x.int, ev: x.ev, from: x.from, to: x.to, pw: x.pw, R: x.R, prev: x.prev, level: x.level, pend: x.pend, pendWhy: x.pendWhy }; }
+    const corps = {};
+    for (const k in d.corps) { const o = d.corps[k]; corps[k] = { n: o.n, r: o.r, prev: o.prev, price: o.price, fac: o.fac || 0, riv: o.riv || 0 }; }
+    return { n: d.week, date: d.date, ex, corps, faction: d.faction || null, links: d.links || [], news: d.news, edited: !!d.edited, undo, pub: Date.now() };
+  }
+  function buildDraft(m, opts) {
+    const d = NC.simulateWeek(m, opts || {});
+    const nw = NC.News.compose(m, d);
+    d.hooks = nw.hooks; delete nw.hooks; d.news = nw;
+    return d;
+  }
+  async function initMarket(pre, start, startEd) {
+    S.busy = 'Abriendo la bolsa…'; render();
+    try {
+      let st = NC.initialState({ start, cfg: { startEd } });
+      const rng = NC.makeRng();
+      const docs = [];
+      for (let i = 0; i < pre; i++) {
+        const d = buildDraft(st, { rng });
+        const r = NC.applyDraft(st, d);
+        docs.push([weekDocOf(d, r.undo), d.hooks]);
+        st = r.state;
+      }
+      for (const w of docs) { await dset('weeks/' + wid(w[0].n), w[0]); await dset('gm/' + wid(w[0].n), { n: w[0].n, hooks: w[1] || [] }); }
+      await dset('market/state', st);
+      toast('La bolsa abrió en la semana ' + st.week + '.');
+    } catch (e) { toast(errMsg(e)); }
+    S.busy = ''; render();
+  }
+  async function generate() {
+    const m = S.market, force = {}, extra = {};
+    for (const id of NC.EX_IDS) {
+      const f = parseNum(($('#g-f-' + id) || {}).value), x = parseNum(($('#g-x-' + id) || {}).value);
+      if (f >= 1 && f <= 60) force[id] = Math.round(f);
+      if (isFinite(x) && x) extra[id] = Math.max(-20, Math.min(20, Math.round(x)));
+    }
+    await saveNewDraft(buildDraft(m, { force, extra }));
+  }
+  async function saveNewDraft(d) {
+    S.busy = 'Guardando el borrador…'; render();
+    try { S.draft = d; S.draftDirty = false; await dset('gm/draft', clone(d)); } catch (e) { toast(errMsg(e)); }
+    S.busy = ''; render();
+  }
+  let draftT = null;
+  function draftChanged() {
+    S.draftDirty = true; S.draft.edited = true;
+    clearTimeout(draftT);
+    draftT = setTimeout(async () => {
+      const d = clone(S.draft);
+      try { await dset('gm/draft', d); if (JSON.stringify(d) === JSON.stringify(S.draft)) S.draftDirty = false; } catch (e) { toast(errMsg(e)); }
+    }, 900);
+  }
+  function setPath(o, path, v) {
+    const ks = path.split('.');
+    let t = o;
+    for (let i = 0; i < ks.length - 1; i++) { t = t[/^\d+$/.test(ks[i]) ? Number(ks[i]) : ks[i]]; if (t == null) return; }
+    t[/^\d+$/.test(ks[ks.length - 1]) ? Number(ks[ks.length - 1]) : ks[ks.length - 1]] = v;
+  }
+  function onDraftInput(el) {
+    const d = S.draft, m = S.market; if (!d) return;
+    if (el.dataset.dx === 'R') {
+      const id = el.dataset.ex, x = d.ex[id], nr = parseNum(el.value) / 100;
+      if (!isFinite(nr)) return;
+      const dR = nr - x.R; x.R = nr;
+      for (const k in d.corps) {
+        const c = m.corps[k], o = d.corps[k]; if (!c || o.manual) continue;
+        let delta = 0;
+        if (c.special === 'trauma') { if (c.ex === id && o.r < 0) delta = 0.4 * dR; }
+        else delta = c.ex === id ? (c.beta == null ? 1 : c.beta) * dR : (c.xb || 0) * dR;
+        if (delta) o.r = Math.max(-0.75, o.r + delta);
+      }
+      NC.recalc(m, d); refreshDraftNumbers(el); d.numsEdited = true;
+    } else if (el.dataset.dx === 'to') {
+      d.ex[el.dataset.ex].to = el.value;
+    } else if (el.dataset.dc) {
+      const o = d.corps[el.dataset.dc], v = parseNum(el.value) / 100;
+      if (!isFinite(v) || !o) return;
+      o.r = Math.max(-0.95, v); o.manual = true; d.numsEdited = true;
+      NC.recalc(m, d); refreshDraftNumbers(el);
+    } else if (el.dataset.dn) setPath(d, el.dataset.dn, el.value);
+    draftChanged();
+  }
+  function refreshDraftNumbers(src) {
+    const d = S.draft;
+    for (const id of NC.EX_IDS) { const t = $('#lv-' + id); if (t) t.textContent = NC.num2(d.ex[id].level); }
+    for (const k in d.corps) {
+      const t = document.getElementById('pr-' + k); if (t) t.textContent = NC.num2(d.corps[k].price);
+      const inp = $('input[data-dc="' + CSS.escape(k) + '"]');
+      if (inp && inp !== src) inp.value = (d.corps[k].r * 100).toFixed(2);
+    }
+  }
+  async function publish() {
+    const m = S.market, d = clone(S.draft);
+    if (!d || d.week !== m.week + 1) { toast('El borrador no corresponde a la semana siguiente.'); return; }
+    clearTimeout(draftT);
+    if (!(await ask({ title: 'Publicar la semana ' + d.week, text: 'Los precios cambian para todos y el noticiero queda a la vista de la mesa.' + (d.numsEdited ? ' Ojo: cambiaste porcentajes y los textos todavía mencionan los números de la tirada original. Si querés, cancelá y tocá «Reescribir con los números nuevos».' : ''), ok: 'Publicar' }))) return;
+    S.busy = 'Publicando la semana ' + d.week + '…'; render();
+    try {
+      NC.recalc(m, d);
+      const r = NC.applyDraft(m, d);
+      await dset('weeks/' + wid(d.week), weekDocOf(d, r.undo));
+      await dset('gm/' + wid(d.week), { n: d.week, hooks: d.hooks || [] });
+      await dset('market/state', r.state);
+      for (const id of Object.keys(S.accounts)) {
+        const a = S.accounts[id];
+        const vh = (a.vh || []).filter(v => v[0] !== d.week).concat([[d.week, NC.totalValue(a, r.state)]]).slice(-260);
+        try { await dupd('accounts/' + id, { vh }); } catch (e) { }
+      }
+      await ddel('gm/draft');
+      S.draft = null; S.draftDirty = false;
+      S.market = normalizeMarket(r.state);
+      selectWeek(d.week);
+      toast('Semana ' + d.week + ' publicada.');
+    } catch (e) { toast(errMsg(e)); }
+    S.busy = ''; render();
+  }
+  async function undoLast() {
+    const m = S.market; if (!m.week) return;
+    if (!(await ask({ title: 'Deshacer la semana ' + m.week, text: 'Los índices y precios vuelven a la semana ' + (m.week - 1) + ' y se borra el noticiero. Las operaciones de los jugadores no se tocan.', ok: 'Deshacer', danger: true }))) return;
+    S.busy = 'Deshaciendo…'; render();
+    try {
+      const snap = await S.db.doc('weeks/' + wid(m.week)).get();
+      const undo = snap.exists ? snap.data().undo : null;
+      const ns = NC.undoWeek(m, undo);
+      await dset('market/state', ns);
+      await ddel('weeks/' + wid(m.week)); await ddel('gm/' + wid(m.week));
+      for (const id of Object.keys(S.accounts)) {
+        const a = S.accounts[id]; if (!(a.vh || []).some(v => v[0] === m.week)) continue;
+        try { await dupd('accounts/' + id, { vh: a.vh.filter(v => v[0] !== m.week) }); } catch (e) { }
+      }
+      S.market = normalizeMarket(ns); selectWeek(ns.week);
+      toast('Semana ' + m.week + ' deshecha.');
+    } catch (e) { toast(errMsg(e)); }
+    S.busy = ''; render();
+  }
+  async function resetMarket() {
+    const r = await ask({ title: 'Reiniciar el mercado', text: 'Se borran todas las semanas y noticieros, y las corpos vuelven al catálogo del manual con 6 semanas de historia nueva.', ok: 'Reiniciar', danger: true, typed: 'REINICIAR', checkbox: 'Vaciar también todas las carteras (vuelven al Ed inicial)' });
+    if (!r) return;
+    S.busy = 'Reiniciando…'; render();
+    try {
+      const cfg = S.market.cfg;
+      for (const coll of ['weeks', 'gm']) { const q = await S.db.collection(coll).get(); for (const dd of q.docs) await ddel(coll + '/' + dd.id); }
+      S.draft = null;
+      await initMarket(6, '2045-01-23', Number(cfg.startEd) || 2000);
+      if (r.cb) {
+        const snap = await S.db.doc('market/state').get(); const st = snap.data();
+        for (const id of Object.keys(S.accounts)) {
+          const a = S.accounts[id], ed = Number(st.cfg.startEd) || 0;
+          await dset('accounts/' + id, { owner: a.owner || null, alias: a.alias || '', kind: a.kind || (a.owner ? 'jugador' : 'manual'), created: a.created || Date.now(), ed, pos: {}, log: [{ t: Date.now(), w: st.week, k: 'R', ed, note: 'Reinicio del mercado' }], vh: [[st.week, ed]] });
+        }
+      }
+    } catch (e) { toast(errMsg(e)); }
+    S.busy = ''; render();
+  }
+  async function saveCfg() {
+    const m = clone(S.market), c = m.cfg;
+    const num = (id, def) => { const v = parseNum($(id).value); return isFinite(v) ? v : def; };
+    c.startEd = Math.max(0, Math.round(num('#cg-start', c.startEd)));
+    c.fee = Math.max(0, Math.min(20, num('#cg-fee', c.fee)));
+    c.ttT = Math.max(0, Math.min(40, Math.round(num('#cg-tt', c.ttT))));
+    c.drift = Math.max(-5, Math.min(5, Math.round(num('#cg-drift', c.drift))));
+    c.open = $('#cg-open').checked; c.contagion = $('#cg-cont').checked; c.showPhase = $('#cg-phase').checked;
+    const dt = $('#cg-date').value; if (/^\d{4}-\d{2}-\d{2}$/.test(dt)) m.start = dt;
+    try { await dset('market/state', m); S.market = normalizeMarket(m); toast('Ajustes guardados.'); } catch (e) { toast(errMsg(e)); }
+    render();
+  }
+  function splitList(v) { return String(v || '').split(',').map(s => s.trim()).filter(Boolean).slice(0, 8); }
+  async function saveCorp() {
+    const m = clone(S.market), f = S.corpForm, isNew = !f.id;
+    const val = id => ($(id) ? $(id).value.trim() : '');
+    const err = msg => { const e = $('#cf-err'); if (e) e.textContent = msg; };
+    const name = val('#cf-name'), short = val('#cf-short'), tk = val('#cf-tk').toUpperCase(), desc = val('#cf-desc');
+    if (!name || !short || !desc) return err('Completá nombre, nombre corto y descripción.');
+    if (!/^[A-Z0-9.]{2,6}$/.test(tk)) return err('El ticker va de 2 a 6 letras o números (puede llevar punto).');
+    if (isNew && Object.values(m.corps).some(c => c.tk === tk)) return err('Ya hay una corpo con ese ticker.');
+    const risk = val('#cf-risk');
+    let beta = parseNum(val('#cf-beta')), xb = parseNum(val('#cf-xb')), idio = parseNum(val('#cf-idio')) / 100;
+    if (risk && NC.RISK[risk]) { beta = NC.RISK[risk].beta; idio = NC.RISK[risk].idio; }
+    if (!isFinite(beta)) beta = 1; if (!isFinite(xb)) xb = 0; if (!isFinite(idio)) idio = 0.07;
+    const color = val('#cf-color');
+    const c = Object.assign(isNew ? {} : m.corps[f.id], {
+      name, short, tk, ex: val('#cf-ex') === 'MIL' ? 'MIL' : 'ARA', sector: NC.SECTORS[val('#cf-sector')] ? val('#cf-sector') : 'otro', risk: risk || '',
+      sede: val('#cf-sede'), jefe: val('#cf-jefe'), rostro: val('#cf-rostro'), emp: val('#cf-emp'), barrio: val('#cf-barrio'),
+      prod: splitList(val('#cf-prod')), act: splitList(val('#cf-act')), rivx: splitList(val('#cf-rivx')),
+      riv: $$('[data-riv]').filter(x => x.checked).map(x => x.dataset.riv), desc,
+      color: /^#[0-9a-f]{3,8}$/i.test(color) ? color : (f.color || '#7a6a6a'), glyph: val('#cf-glyph') || tk.slice(0, 2),
+      beta: Math.max(-1, Math.min(3, beta)), xb: Math.max(-1, Math.min(2, xb)), idio: Math.max(0, Math.min(0.4, idio))
+    });
+    if ($('#cf-tt') && $('#cf-tt').checked) c.special = 'trauma'; else delete c.special;
+    if (f.img) { c.img = f.img; delete c.imgData; } else if (f.imgData) { c.imgData = f.imgData; delete c.img; } else { delete c.img; delete c.imgData; }
+    if (isNew) {
+      const p0 = parseNum(val('#cf-p0'));
+      if (!(p0 > 0)) return err('Poné un precio inicial mayor que cero.');
+      let id = tk.toLowerCase().replace(/[^a-z0-9]/g, '') || 'corpo'; while (m.corps[id]) id += 'x';
+      Object.assign(c, { id, p0: NC.round2(p0), price: NC.round2(p0), hist: [NC.round2(p0)], listed: m.week, custom: true });
+      m.corps[id] = c; m.order.push(id);
+    }
+    S.busy = 'Guardando…'; render();
+    try { await dset('market/state', m); S.market = normalizeMarket(m); S.corpForm = null; toast(isNew ? short + ' empieza a cotizar.' : 'Cambios guardados.'); } catch (e) { toast(errMsg(e)); }
+    S.busy = ''; render();
+  }
+  async function handleImage(file) {
+    const msg = t => { const e = $('#cf-imgmsg'); if (e) e.textContent = t; };
+    if (!file) return;
+    if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) return msg('Usá una imagen PNG, JPG, WEBP o GIF.');
+    if (file.size > 20 * 1048576) return msg('La imagen es demasiado grande.');
+    msg('Procesando imagen…');
+    try {
+      const blob = await shrink(file, 112);
+      const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
+      if (data.length > 120000) return msg('La imagen quedó demasiado pesada aun achicada. Probá con otra más simple.');
+      S.corpForm.imgData = data; delete S.corpForm.img;
+      keepCorpForm(); render(); toast('Imagen cargada. Guardá la corpo para aplicarla.');
+    } catch (e) { msg(e && e.code ? errMsg(e) : 'No se pudo procesar la imagen.'); }
+  }
+  function shrink(file, max) {
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(file), img = new Image();
+      img.onload = () => {
+        const s = Math.min(1, max / Math.max(img.width, img.height));
+        const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(img.width * s)); cv.height = Math.max(1, Math.round(img.height * s));
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height); URL.revokeObjectURL(url);
+        cv.toBlob(b => b ? res(b) : rej(new Error('canvas')), 'image/png');
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('img')); };
+      img.src = url;
+    });
+  }
+  function keepCorpForm() {
+    const f = S.corpForm; if (!f || !$('#f-corp')) return;
+    const v = id => $(id) ? $(id).value : undefined;
+    Object.assign(f, { name: v('#cf-name'), short: v('#cf-short'), tk: v('#cf-tk'), ex: v('#cf-ex'), sector: v('#cf-sector'), risk: v('#cf-risk'), sede: v('#cf-sede'), jefe: v('#cf-jefe'), rostro: v('#cf-rostro'), emp: v('#cf-emp'), barrio: v('#cf-barrio'), prod: splitList(v('#cf-prod')), act: splitList(v('#cf-act')), rivx: splitList(v('#cf-rivx')), desc: v('#cf-desc'), color: v('#cf-color'), glyph: v('#cf-glyph'), riv: $$('[data-riv]').filter(x => x.checked).map(x => x.dataset.riv) });
+    if ($('#cf-p0')) f.p0 = v('#cf-p0');
+  }
+  async function saveAccEdit() {
+    const id = S.editAcc, a = clone(S.accounts[id]), m = S.market; if (!a) return;
+    const now = Date.now(), log = a.log || [];
+    const ed = parseNum($('#ae-ed').value);
+    if (!isFinite(ed)) { toast('El Ed no es un número válido.'); return; }
+    const pos = a.pos || {};
+    if (Math.abs(ed - (a.ed || 0)) > 0.004) log.unshift({ t: now, w: m.week, k: 'A', ed: NC.round2(ed - (a.ed || 0)), note: 'Ajuste de Ed', by: 'mn' });
+    for (const inp of $$('[data-aq]')) {
+      const k = inp.dataset.aq, nq = Math.max(0, Math.floor(parseNum(inp.value) || 0)), p = pos[k] || { q: 0, c: 0 }, oq = p.q || 0;
+      if (nq === oq) continue;
+      const price = m.corps[k].price;
+      p.c = nq > oq ? NC.round2(p.c + (nq - oq) * price) : (oq ? NC.round2(p.c * nq / oq) : 0);
+      p.q = nq; pos[k] = p;
+      log.unshift({ t: now, w: m.week, k: 'A', id: k, q: nq - oq, p: price, note: 'Ajuste de títulos', by: 'mn' });
+    }
+    try { await dupd('accounts/' + id, { ed: NC.round2(ed), pos, log: log.slice(0, 80), alias: ($('#ae-alias').value || '').trim().slice(0, 32) }); toast('Cuenta actualizada.'); } catch (e) { toast(errMsg(e)); }
+  }
+  function newAccount(owner, alias, ed, note) {
+    const w = S.market ? S.market.week : 0;
+    return { owner, alias, kind: owner ? 'jugador' : 'manual', created: Date.now(), ed, pos: {}, log: [{ t: Date.now(), w, k: 'X', ed, note }], vh: [[w, ed]] };
+  }
+
+  /* ================= respaldo ================= */
+  const COLLS = ['market', 'weeks', 'gm', 'accounts'];
+  async function readAll() {
+    const docs = {};
+    for (const c of COLLS) { const q = await S.db.collection(c).get(); for (const d of q.docs) docs[c + '/' + d.id] = d.data(); }
+    return docs;
+  }
+  async function exportBackup() {
+    S.busy = 'Armando el respaldo…'; render();
+    try {
+      const docs = await readAll(), w = S.market ? S.market.week : 0;
+      const blob = new Blob([JSON.stringify({ app: 'bolsa-night-city', v: 1, at: new Date().toISOString(), week: w, docs })], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'bolsa-night-city-semana-' + w + '-' + new Date().toISOString().slice(0, 10) + '.json';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      toast('Respaldo descargado: ' + Object.keys(docs).length + ' documentos.');
+    } catch (e) { toast(errMsg(e)); }
+    S.busy = ''; render();
+  }
+  async function restoreBackup(file) {
+    if (!file) return;
+    let data;
+    try { data = JSON.parse(await file.text()); } catch (e) { toast('Ese archivo no es un respaldo válido.'); return; }
+    const docs = data && data.app === 'bolsa-night-city' && data.docs && typeof data.docs === 'object' ? data.docs : null;
+    const paths = docs ? Object.keys(docs).filter(p => { const s = p.split('/'); return s.length === 2 && COLLS.includes(s[0]) && s[1] && docs[p] && typeof docs[p] === 'object'; }) : [];
+    if (!paths.length || !docs['market/state']) { toast('Ese archivo no es un respaldo de la bolsa.'); return; }
+    const when = data.at ? new Date(data.at).toLocaleString('es-AR') : 'fecha desconocida';
+    if (!(await ask({ title: 'Restaurar el respaldo', text: 'Respaldo del ' + when + ', semana ' + (data.week != null ? data.week : '?') + ', con ' + paths.length + ' documentos. Todo lo que hay ahora en la base (mercado, noticieros, borrador y cuentas) se reemplaza por el respaldo.', ok: 'Restaurar', danger: true, typed: 'RESTAURAR' }))) return;
+    S.busy = 'Restaurando…'; render();
+    try {
+      clearTimeout(draftT);
+      const cur = await readAll();
+      const ops = Object.keys(cur).filter(p => !paths.includes(p)).map(p => ({ op: 'delete', path: p }))
+        .concat(paths.map(p => ({ op: 'set', path: p, data: docs[p] })));
+      if (S.db.batchWrite) await S.db.batchWrite(ops);
+      else for (const o of ops) { if (o.op === 'delete') await ddel(o.path); else await dset(o.path, o.data); }
+      S.draft = null; S.draftDirty = false;
+      toast('Respaldo restaurado: semana ' + (docs['market/state'].week || 0) + '.');
+    } catch (e) { toast(errMsg(e)); }
+    S.busy = ''; render();
+  }
+
+  /* ================= usuarios y sesión ================= */
+  function parseUsers(txt) {
+    const out = [], seen = new Set();
+    for (const raw of String(txt).split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || line[0] === '#') continue;
+      const p = line.split(':');
+      if (p.length < 2) continue;
+      const name = p[0].trim(), id = name.toLowerCase(), pass = p[1].trim(), r = (p[2] || '').trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9._-]{0,31}$/.test(id) || !pass || seen.has(id)) continue;
+      seen.add(id);
+      const role = ['mano', 'mano negra', 'mano-negra', 'manonegra', 'admin'].includes(r) ? 'mano' : 'jugador';
+      out.push({ id, name, pass, role });
+    }
+    return out;
+  }
+  async function loadUsers() {
+    const r = await fetch('usuarios.txt?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) throw new Error('usuarios.txt respondió ' + r.status);
+    return parseUsers(await r.text());
+  }
+  async function sig(u) {
+    const s = u.id + ':' + u.pass + ':' + u.role;
+    try {
+      const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+      return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join('');
+    } catch (e) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return 'f' + (h >>> 0).toString(16); }
+  }
+  async function restoreSession() {
+    let ses = null;
+    try { ses = JSON.parse(localStorage.getItem('ncx-session') || 'null'); } catch (e) { }
+    if (!ses || !ses.u) return null;
+    const u = S.users.find(x => x.id === ses.u);
+    if (!u || (await sig(u)) !== ses.k) { try { localStorage.removeItem('ncx-session'); } catch (e) { } return null; }
+    return u;
+  }
+  async function login(name, pass) {
+    S.loginErr = '';
+    try { S.users = await loadUsers(); } catch (e) { }
+    const u = S.users.find(x => x.id === String(name || '').trim().toLowerCase());
+    if (!u || u.pass !== String(pass || '').trim()) { S.loginErr = 'Usuario o contraseña incorrectos.'; return; }
+    try { localStorage.setItem('ncx-session', JSON.stringify({ u: u.id, k: await sig(u) })); } catch (e) { }
+    await startSession(u);
+  }
+  function logout() {
+    try { localStorage.removeItem('ncx-session'); localStorage.removeItem('ncx-follow'); } catch (e) { }
+    location.hash = ''; location.reload();
+  }
+
+  /* ================= eventos ================= */
+  document.addEventListener('click', async ev => {
+    const b = ev.target.closest('[data-act]');
+    if (!b) { if (ev.target === $('#sheet')) { S.sheet = null; renderSheet(); } return; }
+    const act = b.dataset.act, id = b.dataset.id;
+    if (b.tagName === 'BUTTON' && b.type !== 'submit') ev.preventDefault();
+    try {
+      switch (act) {
+        case 'sheet': S.sheet = id; S.tf = { side: 'C', q: 1, err: '' }; renderSheet(); mountCharts(); setTimeout(() => { const x = $('#sheet .x'); if (x) x.focus(); }, 0); break;
+        case 'sheet-close': S.sheet = null; renderSheet(); break;
+        case 'tf-side': S.tf.side = id; S.tf.err = ''; renderSheet(); mountCharts(); break;
+        case 'tf-max': {
+          const k = S.sheet, aId = myAccId(); if (!aId) break;
+          const a = S.accounts[aId], c = S.market.corps[k], fee = (Number(S.market.cfg.fee) || 0) / 100;
+          S.tf.q = S.tf.side === 'C' ? Math.max(0, Math.floor(a.ed / (c.price * (1 + fee)))) : ((a.pos || {})[k] ? a.pos[k].q : 0);
+          const inp = $('#tf-q'); if (inp) inp.value = S.tf.q; const s = $('#tf-sum'); if (s) s.textContent = tradeSummary(k);
+          break;
+        }
+        case 'tf-go': {
+          const aId = myAccId(); if (!aId) break;
+          S.tf.q = ($('#tf-q') || {}).value || S.tf.q;
+          S.busy = 'Ejecutando…';
+          try { const msg = await doTrade(aId, id, S.tf.side, Math.floor(parseNum(S.tf.q))); S.tf.err = ''; toast(msg); }
+          catch (e) { S.tf.err = e && e.code ? errMsg(e) : (e && e.message) || 'No se pudo operar.'; }
+          S.busy = ''; renderSheet(); mountCharts(); break;
+        }
+        case 'unfollow': S.follow = null; try { localStorage.removeItem('ncx-follow'); } catch (e) { } render(); break;
+        case 'wk-prev': selectWeek(Math.max(1, (S.weekN || 1) - 1)); render(); break;
+        case 'wk-next': selectWeek(Math.min(S.market.week, (S.weekN || 0) + 1)); render(); break;
+        case 'wk-open': selectWeek(Number(id)); location.hash = '#noticiero'; break;
+        case 'hist-all': S.histAll = !S.histAll; render(); break;
+        case 'as-player': S.asPlayer = !S.asPlayer; render(); break;
+        case 'atab': S.adminTab = id; render(); break;
+        case 'gen': await generate(); break;
+        case 'draft-regen': if (await ask({ title: 'Reescribir el noticiero', text: 'Se rearman los textos con los números actuales del borrador. Se pierden los cambios de texto que hiciste a mano.', ok: 'Reescribir' })) { NC.recalc(S.market, S.draft); const nw = NC.News.compose(S.market, S.draft); S.draft.hooks = nw.hooks; delete nw.hooks; S.draft.news = nw; S.draft.numsEdited = false; draftChanged(); render(); } break;
+        case 'draft-newtext': if (await ask({ title: 'Otra versión de los textos', text: 'Se sortean titulares nuevos con los mismos números. Se pierden los cambios de texto que hiciste a mano.', ok: 'Sortear de nuevo' })) { S.draft.newsSeed = Math.floor(Math.random() * 4294967296); NC.recalc(S.market, S.draft); const nw = NC.News.compose(S.market, S.draft); S.draft.hooks = nw.hooks; delete nw.hooks; S.draft.news = nw; S.draft.numsEdited = false; draftChanged(); render(); } break;
+        case 'draft-reroll': if (await ask({ title: 'Volver a tirar', text: 'Se descarta este borrador y se tira de nuevo el 1d60 de las dos bolsas.', ok: 'Tirar de nuevo' })) await saveNewDraft(buildDraft(S.market, {})); break;
+        case 'draft-discard': if (await ask({ title: 'Descartar el borrador', text: 'Se borra la tirada de esta semana sin publicarla.', ok: 'Descartar', danger: true })) { clearTimeout(draftT); S.draft = null; S.draftDirty = false; await ddel('gm/draft'); render(); } break;
+        case 'publish': await publish(); break;
+        case 'undo': await undoLast(); break;
+        case 'reset': await resetMarket(); break;
+        case 'acc-edit': S.editAcc = id; render(); setTimeout(() => { const e = $('#acc-ed'); if (e) e.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 0); break;
+        case 'acc-close': S.editAcc = null; render(); break;
+        case 'corp-new': S.corpForm = { ex: 'MIL', sector: 'otro', risk: 'normal', p0: 50, barrio: NC.BARRIOS[0], riv: [], prod: [], act: [], rivx: [] }; S.sheet = null; render(); setTimeout(() => { const e = $('#corp-form'); if (e) e.scrollIntoView({ behavior: 'smooth' }); }, 0); break;
+        case 'corp-edit': S.corpForm = clone(S.market.corps[id]); S.sheet = null; S.tab = 'mano-negra'; S.adminTab = 'corpos'; if (location.hash !== '#mano-negra') location.hash = '#mano-negra'; render(); setTimeout(() => { const e = $('#corp-form'); if (e) e.scrollIntoView({ behavior: 'smooth' }); }, 0); break;
+        case 'corp-cancel': S.corpForm = null; render(); break;
+        case 'corp-noimg': keepCorpForm(); delete S.corpForm.img; delete S.corpForm.imgData; render(); break;
+        case 'corp-off': { const m = clone(S.market); m.corps[id].off = !m.corps[id].off; await dset('market/state', m); S.market = normalizeMarket(m); render(); break; }
+        case 'corp-del': {
+          const c = S.market.corps[id];
+          if (await ask({ title: 'Borrar ' + c.short, text: 'Nadie tiene títulos de esta corpo. Se saca de la bolsa (sus noticias viejas quedan en el historial).', ok: 'Borrar', danger: true })) {
+            const m = clone(S.market); delete m.corps[id]; m.order = m.order.filter(k => k !== id);
+            for (const k in m.corps) m.corps[k].riv = (m.corps[k].riv || []).filter(x => x !== id);
+            await dset('market/state', m); S.market = normalizeMarket(m); render();
+          }
+          break;
+        }
+        case 'logout': logout(); break;
+        case 'reload': location.reload(); break;
+        case 'backup': await exportBackup(); break;
+        case 'acc-open': {
+          const u = S.users.find(x => x.id === id); if (!u || S.accounts[u.id]) break;
+          const ed = Number(S.market.cfg.startEd) || 0;
+          await dset('accounts/' + u.id, newAccount(u.id, u.name, ed, 'Cuenta abierta por la Mano Negra'));
+          toast('Cuenta abierta para ' + u.name + '.');
+          break;
+        }
+      }
+    } catch (e) { toast(e && e.code ? errMsg(e) : (e && e.message) || 'Algo salió mal.'); }
+  });
+  document.addEventListener('input', ev => {
+    const el = ev.target;
+    if (el.matches('[data-dx],[data-dc],[data-dn]')) { if (el.tagName !== 'SELECT') onDraftInput(el); }
+    else if (el.id === 'tf-q') { S.tf.q = el.value; S.tf.err = ''; const s = $('#tf-sum'); if (s) s.textContent = tradeSummary(S.sheet); const e = $('#tf-err'); if (e) e.textContent = ''; }
+  });
+  document.addEventListener('change', ev => {
+    const el = ev.target;
+    if (el.matches('select[data-dx]')) onDraftInput(el);
+    else if (el.id === 'wk-sel') { selectWeek(Number(el.value)); el.blur(); render(); }
+    else if (el.id === 'hc-sel') { S.histCorp = el.value; el.blur(); render(); }
+    else if (el.id === 'follow-sel' && el.value) { S.follow = el.value; try { localStorage.setItem('ncx-follow', el.value); } catch (e) { } el.blur(); render(); }
+    else if (el.id === 'cf-img') { keepCorpForm(); handleImage(el.files && el.files[0]); }
+    else if (el.id === 'rs-file') { const f = el.files && el.files[0]; el.value = ''; restoreBackup(f); }
+  });
+  document.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const f = ev.target;
+    try {
+      if (f.id === 'f-login') {
+        if (S.busy) return;
+        const u = $('#lg-u') ? $('#lg-u').value : '', p = $('#lg-p') ? $('#lg-p').value : '';
+        S.busy = 'Entrando…';
+        const btn = $('#f-login button[type=submit]'); if (btn) btn.disabled = true;
+        try { await login(u, p); } finally {
+          S.busy = '';
+          if (S.mode === 'login') { render(); const i = $('#lg-u'); if (i) i.value = u; const pw = $('#lg-p'); if (pw) pw.focus(); }
+        }
+      } else if (f.id === 'f-acc') {
+        const alias = ($('#acc-alias').value || '').trim().slice(0, 32);
+        if (!alias) return;
+        S.busy = 'Abriendo cuenta…'; S.accErr = ''; render();
+        const ed = Number(S.market.cfg.startEd) || 0;
+        try {
+          await dset('accounts/' + S.me.id, newAccount(S.me.id, alias, ed, 'Apertura de cuenta'));
+          toast('Cuenta abierta. ¡Suerte en la bolsa, ' + alias + '!');
+        } catch (e) { S.accErr = errMsg(e); }
+        S.busy = ''; render();
+      } else if (f.id === 'f-alias') {
+        const alias = ($('#al-in').value || '').trim().slice(0, 32);
+        await dupd('accounts/' + S.me.id, { alias }); toast('Alias guardado.'); $('#al-in').blur();
+      } else if (f.id === 'f-init') {
+        const pre = Math.max(0, Math.min(26, Math.round(parseNum($('#in-pre').value) || 0)));
+        const dt = /^\d{4}-\d{2}-\d{2}$/.test($('#in-date').value) ? $('#in-date').value : '2045-01-23';
+        await initMarket(pre, dt, Math.max(0, Math.round(parseNum($('#in-ed').value) || 0)));
+      } else if (f.id === 'f-cfg') await saveCfg();
+      else if (f.id === 'f-corp') { keepCorpForm(); await saveCorp(); }
+      else if (f.id === 'f-accedit') await saveAccEdit();
+      else if (f.id === 'f-acctrade') {
+        const msg = await doTrade(S.editAcc, $('#at-k').value, $('#at-s').value, Math.floor(parseNum($('#at-q').value)));
+        toast(msg + ' (por ' + accName(S.editAcc, S.accounts[S.editAcc]) + ')');
+      } else if (f.id === 'f-newacc') {
+        const alias = ($('#na-alias').value || '').trim().slice(0, 32); if (!alias) return;
+        const ed = Math.max(0, NC.round2(parseNum($('#na-ed').value) || 0));
+        const id = 'm-' + Math.random().toString(36).slice(2, 10);
+        await dset('accounts/' + id, newAccount(null, alias, ed, 'Cuenta manual creada por la Mano Negra'));
+        toast('Cuenta manual creada: ' + alias + '.');
+      }
+    } catch (e) { toast(e && e.code ? errMsg(e) : (e && e.message) || 'Algo salió mal.'); }
+  });
+  document.addEventListener('error', ev => { const t = ev.target; if (t && t.tagName === 'IMG' && t.closest('.emb')) t.remove(); }, true);
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { if (!$('#modal').hidden) { const n = $('#mq-no'); if (n) n.click(); } else if (S.sheet) { S.sheet = null; renderSheet(); } } });
+  function ask(o) {
+    return new Promise(res => {
+      const m = $('#modal');
+      m.innerHTML = '<div class="card" role="dialog" aria-modal="true" aria-labelledby="mq-t"><h2 class="h2" id="mq-t">' + esc(o.title) + '</h2><p>' + esc(o.text) + '</p>' +
+        (o.typed ? '<label class="f" for="mq-in">Escribí ' + esc(o.typed) + ' para confirmar</label><input type="text" id="mq-in" autocomplete="off">' : '') +
+        (o.checkbox ? '<label class="chk"><input type="checkbox" id="mq-cb"> ' + esc(o.checkbox) + '</label>' : '') +
+        '<div class="btns"><button class="btn ' + (o.danger ? 'danger' : 'red') + '" id="mq-ok">' + esc(o.ok || 'Confirmar') + '</button><button class="btn ghost" id="mq-no">Cancelar</button></div></div>';
+      m.hidden = false;
+      const close = v => { m.hidden = true; m.innerHTML = ''; res(v); };
+      $('#mq-ok').onclick = () => { if (o.typed && $('#mq-in').value.trim() !== o.typed) { $('#mq-in').focus(); return; } close(o.checkbox ? { ok: true, cb: $('#mq-cb').checked } : true); };
+      $('#mq-no').onclick = () => close(false);
+      m.onclick = e => { if (e.target === m) close(false); };
+      setTimeout(() => ($('#mq-in') || $('#mq-ok')).focus(), 0);
+    });
+  }
+
+  /* ================= conexión ================= */
+  let unW = null, unG = null;
+  function selectWeek(n) {
+    if (!S.db || !n || n < 1) { S.weekN = null; S.weekDoc = null; return; }
+    if (S.weekN === n && unW) return;
+    S.weekN = n; S.weekDoc = null; S.weekLoaded = false; S.gmWeek = null;
+    if (unW) unW(); if (unG) { unG(); unG = null; }
+    unW = S.db.doc('weeks/' + wid(n)).onSnapshot(s => { if (S.weekN !== n) return; S.weekDoc = s.exists ? s.data() : null; S.weekLoaded = true; scheduleRender(); }, () => { S.weekLoaded = true; scheduleRender(); });
+    if (S.me.owner) unG = S.db.doc('gm/' + wid(n)).onSnapshot(s => { if (S.weekN !== n) return; S.gmWeek = s.exists ? s.data() : null; scheduleRender(); }, () => { });
+  }
+  function resolveNames() {
+    const names = {};
+    for (const u of S.users) names[u.id] = u.name;
+    S.names = names;
+  }
+  function subscribe() {
+    const db = S.db;
+    const t = setTimeout(() => { if (!S.mLoaded) { S.timeout = true; scheduleRender(); } }, 10000);
+    db.doc('market/state').onSnapshot(snap => {
+      clearTimeout(t); S.timeout = false;
+      const prevLatest = S.market ? S.market.week : null;
+      S.market = snap.exists ? normalizeMarket(snap.data()) : null; S.mLoaded = true;
+      if (S.market && S.market.week && (S.weekN == null || S.weekN === prevLatest || S.weekN > S.market.week)) selectWeek(S.market.week);
+      scheduleRender();
+    }, e => { clearTimeout(t); S.err = errMsg(e); S.mLoaded = true; scheduleRender(); });
+    db.collection('accounts').onSnapshot(snap => {
+      const a = {}; for (const d of snap.docs) a[d.id] = d.data();
+      S.accounts = a; S.aLoaded = true; resolveNames(); scheduleRender();
+    }, () => { S.aLoaded = true; scheduleRender(); });
+    if (S.me.owner) db.doc('gm/draft').onSnapshot(snap => {
+      if (!S.draftDirty && !S.busy) S.draft = snap.exists ? clone(snap.data()) : null;
+      scheduleRender();
+    }, () => { });
+  }
+  const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms))]);
+  async function startSession(u) {
+    S.me = { id: u.id, owner: u.role === 'mano', name: u.name };
+    resolveNames();
+    S.mode = 'loading'; render();
+    let be;
+    try { be = await withTimeout(window.NCBackend || Promise.reject(new Error('Falta backend.js.')), 25000, 'Firebase tardó demasiado en cargar.'); }
+    catch (e) { S.mode = 'fatal'; S.err = 'No se pudo cargar Firebase (' + ((e && e.message) || 'error') + '). Revisá la conexión o si algún bloqueador frena gstatic.com.'; render(); return; }
+    if (be.kind === 'demo') { S.mode = 'demo'; S.db = MemoryDB('ncx-demo-v1'); }
+    else {
+      try { await withTimeout(be.ready, 25000, 'La sesión de Firebase no respondió.'); }
+      catch (e) { S.mode = 'fatal'; S.err = 'No se pudo abrir la sesión de Firebase: ' + ((e && e.code) || (e && e.message) || 'error') + '. Revisá que el acceso anónimo siga habilitado en Authentication.'; render(); return; }
+      S.mode = 'shared'; S.db = be.db;
+    }
+    subscribe(); render();
+  }
+  async function connect() {
+    try { S.users = await loadUsers(); }
+    catch (e) { S.mode = 'fatal'; S.err = 'No se pudo leer la lista de usuarios (' + ((e && e.message) || 'error') + ').'; render(); return; }
+    if (!S.users.length) { S.mode = 'fatal'; S.err = 'usuarios.txt no tiene ningún usuario válido. Cada línea va como usuario:contraseña:rol.'; render(); return; }
+    const u = await restoreSession();
+    if (u) await startSession(u);
+    else { S.mode = 'login'; render(); setTimeout(() => { const i = $('#lg-u'); if (i) i.focus(); }, 0); }
+  }
+  function route() {
+    const h = (location.hash || '').slice(1);
+    S.tab = TABS.some(t => t[0] === h) ? h : 'mercado';
+    S.sheet = null;
+    render(); window.scrollTo(0, 0);
+  }
+  window.addEventListener('hashchange', route);
+  S.tab = TABS.some(t => t[0] === location.hash.slice(1)) ? location.hash.slice(1) : 'mercado';
+  render();
+  connect();
+}

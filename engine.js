@@ -1,0 +1,607 @@
+/* Bolsa de Night City · motor de mercado
+   1d60 por bolsa + ciclo de Wyckoff (acumulación → alza → distribución → baja).
+   Corre en el navegador (globalThis.NC) y en Node (require('./engine.js')). */
+(function (G) {
+  'use strict';
+  const NC = G.NC = G.NC || {};
+
+  /* ---------------- azar ---------------- */
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = a + 0x6D2B79F5 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function makeRng(seed) {
+    if (seed == null) {
+      try { const b = new Uint32Array(1); G.crypto.getRandomValues(b); seed = b[0]; }
+      catch (e) { seed = (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0; }
+    }
+    const r = mulberry32(seed >>> 0);
+    r.seed = seed >>> 0;
+    return r;
+  }
+  const d60 = rng => 1 + Math.floor(rng() * 60);
+  const pick = (rng, arr) => arr[Math.floor(rng() * arr.length)];
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+  const round2 = x => Math.round(x * 100) / 100;
+  const clone = o => JSON.parse(JSON.stringify(o));
+
+  /* ---------------- bandas del 1d60 ---------------- */
+  const BANDS = {
+    crash: { id: 'crash', lo: 1, hi: 10, nombre: 'Bear market duro', corto: 'Bear duro' },
+    bear: { id: 'bear', lo: 11, hi: 20, nombre: 'Bear market', corto: 'Bear' },
+    lat: { id: 'lat', lo: 21, hi: 40, nombre: 'Lateral', corto: 'Lateral' },
+    bull: { id: 'bull', lo: 41, hi: 50, nombre: 'Bull market', corto: 'Bull' },
+    euf: { id: 'euf', lo: 51, hi: 60, nombre: 'Bull market duro', corto: 'Bull duro' }
+  };
+  const band = e => e <= 10 ? 'crash' : e <= 20 ? 'bear' : e <= 40 ? 'lat' : e <= 50 ? 'bull' : 'euf';
+  function intensity(e) {
+    if (e <= 2) return 'catastrófico';
+    if (e <= 5) return 'severo';
+    if (e <= 8) return 'violento';
+    if (e <= 10) return 'contenido';
+    if (e <= 14) return 'fuerte';
+    if (e <= 17) return 'moderado';
+    if (e <= 20) return 'leve';
+    if (e <= 27) return 'con sesgo bajista';
+    if (e <= 33) return 'plano';
+    if (e <= 40) return 'con sesgo alcista';
+    if (e <= 44) return 'leve';
+    if (e <= 47) return 'firme';
+    if (e <= 50) return 'fuerte';
+    if (e <= 55) return 'fuerte';
+    if (e <= 58) return 'eufórico';
+    return 'maníaco';
+  }
+  /* Variación base del índice según la tirada efectiva (fracción, antes de volatilidad).
+     1 = catástrofe (-16 %), 10 = -5 %, 20 = -1,4 %, 21..40 = ±1 %, 41 = +1,3 %, 50 = +3,7 %, 60 = +11 %.
+     Caídas más violentas que subidas: el mercado sube por la escalera y baja por el ascensor. */
+  const TUNE = {
+    crash: [0.03, 0.09], bear: [0.010, 0.018], lat: 0.007, bull: [0.010, 0.016], euf: [0.028, 0.052],
+    noise: 0.002, volLo: 0.85, volHi: 1.35, volK: 7,
+    alza: 4, baja: -4, alzaTired: 9, bajaTired: 6
+  };
+  function baseReturn(e) {
+    const T = TUNE;
+    if (e <= 10) { const t = (10 - e) / 9; return -(T.crash[0] + T.crash[1] * t * t); }
+    if (e <= 20) { const t = (20 - e) / 9; return -(T.bear[0] + T.bear[1] * t); }
+    if (e <= 40) return -T.lat + 2 * T.lat * (e - 21) / 19;
+    if (e <= 50) { const t = (e - 41) / 9; return T.bull[0] + T.bull[1] * t; }
+    const t = (e - 51) / 9; return T.euf[0] + T.euf[1] * t * t;
+  }
+  /* Componente propio de cada corpo: su propia tirada 1d60 llevada a [-1, 1]. */
+  function corpShock(n) {
+    if (n <= 10) { const t = (10 - n) / 9; return -(0.55 + 0.45 * t * t); }
+    if (n <= 20) { const t = (20 - n) / 9; return -(0.15 + 0.30 * t); }
+    if (n <= 40) return -0.10 + 0.20 * (n - 21) / 19;
+    if (n <= 50) { const t = (n - 41) / 9; return 0.15 + 0.30 * t; }
+    const t = (n - 51) / 9; return 0.55 + 0.45 * t * t;
+  }
+
+  /* ---------------- ciclo de Wyckoff ---------------- */
+  const PHASES = {
+    acum: { id: 'acum', nombre: 'Acumulación', pub: 'Rango lateral' },
+    alza: { id: 'alza', nombre: 'Tendencia alcista', pub: 'Tendencia alcista' },
+    dist: { id: 'dist', nombre: 'Distribución', pub: 'Rango lateral' },
+    baja: { id: 'baja', nombre: 'Tendencia bajista', pub: 'Tendencia bajista' }
+  };
+  const EVENTS = {
+    rango: 'Rango lateral',
+    spring: 'Spring (sacudida bajista)',
+    falla: 'Ruptura del piso',
+    sos: 'Signo de fuerza (ruptura alcista)',
+    tend_up: 'Continuación alcista',
+    pullback: 'Retroceso sano',
+    correccion: 'Corrección fuerte',
+    quiebre: 'Quiebre de tendencia',
+    cisne: 'Cisne negro',
+    bc: 'Clímax comprador',
+    agot_up: 'Agotamiento comprador',
+    utad: 'Upthrust (trampa alcista)',
+    sow: 'Signo de debilidad (ruptura bajista)',
+    reacum: 'Re-acumulación (ruptura alcista)',
+    tend_down: 'Continuación bajista',
+    rebote: 'Rebote de alivio',
+    gato: 'Rebote del gato muerto',
+    sc: 'Clímax vendedor (capitulación)',
+    agot: 'Agotamiento vendedor',
+    giro: 'Giro en V'
+  };
+  /* Modificador de fase al d60. w = semanas ya cumplidas en la fase. */
+  function phaseMod(s) {
+    const w = s.pw || 0;
+    switch (s.phase) {
+      case 'acum': return Math.min(4, Math.max(0, w - 3));        // el resorte se comprime: presión de ruptura
+      case 'dist': return -Math.min(4, Math.max(0, w - 3));
+      case 'alza': return w >= TUNE.alzaTired ? Math.max(1, TUNE.alza - (w - TUNE.alzaTired + 1)) : TUNE.alza;   // la tendencia se cansa
+      case 'baja': return w >= TUNE.bajaTired ? Math.min(-1, TUNE.baja + (w - TUNE.bajaTired + 1)) : TUNE.baja;
+      default: return 0;
+    }
+  }
+  /* Qué pasa con la fase según la tirada natural (n) y la efectiva (e). */
+  function stepPhase(s, n, e) {
+    const b = band(e), w = s.pw || 0;
+    const r = (ev, next, pend, why) => ({ ev, next: next || s.phase, pend: pend || 0, pendWhy: why || '' });
+    switch (s.phase) {
+      case 'acum':
+        if (n === 1) return r('falla', 'baja');
+        if (b === 'euf' && w >= 1) return r('sos', 'alza');
+        if (b === 'bull' && w >= 3) return r('sos', 'alza');
+        if (b === 'crash') return r('spring', 'acum', 6, 'Rebote técnico tras el spring');
+        if (w >= 9 && e >= 33) return r('sos', 'alza');
+        return r('rango');
+      case 'alza':
+        if (n === 1) return r('cisne', 'baja');
+        if (b === 'euf' && w >= 6 && n >= 48) return r('bc', 'dist', -5, 'Reacción automática tras el clímax comprador');
+        if (b === 'crash') return w >= 4 ? r('quiebre', 'dist') : r('correccion', 'alza', 3, 'Compradores de la baja');
+        if (b === 'bear') return r('pullback', 'alza', 2, 'Compradores de la baja');
+        if (w >= 11 && b === 'lat') return r('agot_up', 'dist');
+        return r('tend_up');
+      case 'dist':
+        if (n === 1) return r('cisne', 'baja');
+        if (b === 'crash' && w >= 1) return r('sow', 'baja');
+        if (b === 'bear' && w >= 3) return r('sow', 'baja');
+        if (b === 'euf') return (n === 60 || (w >= 3 && n >= 57)) ? r('reacum', 'alza') : r('utad', 'dist', -6, 'Resaca de la trampa alcista');
+        if (w >= 9 && e <= 28) return r('sow', 'baja');
+        return r('rango');
+      case 'baja':
+        if (n === 60 && w >= 3) return r('giro', 'alza');
+        if (b === 'crash' && w >= 2) return r('sc', 'acum', 5, 'Rally automático tras la capitulación');
+        if (b === 'euf') return r('gato', 'baja', -4, 'Resaca del rebote del gato muerto');
+        if (b === 'bull') return r('rebote');
+        if (w >= 8 && b === 'lat') return r('agot', 'acum');
+        return r('tend_down');
+      default:
+        return r('rango');
+    }
+  }
+  const contagion = n => n <= 6 ? -2 : n <= 15 ? -1 : n >= 55 ? 2 : n >= 46 ? 1 : 0;
+  function nextVol(vol, R) {
+    const target = TUNE.volLo + Math.min(TUNE.volHi - TUNE.volLo, Math.abs(R) * TUNE.volK);
+    return Math.round(clamp(0.7 * vol + 0.3 * target, TUNE.volLo, TUNE.volHi) * 1000) / 1000;
+  }
+  const vixOf = (vol, R) => Math.round(clamp(12 + (vol - 0.85) * 40 + (R < 0 ? -R * 220 : -R * 40), 9, 85));
+
+  /* ---------------- bolsas ---------------- */
+  const EXCHANGES = {
+    ARA: { id: 'ARA', nombre: 'Bolsa Arasaka', idx: 'ARS 500', ciudad: 'Tokio', base: 5000, lider: 'Arasaka', gob: 'el gobierno japonés' },
+    MIL: { id: 'MIL', nombre: 'Bolsa Militech', idx: 'MTI 2000', ciudad: 'Washington D. C.', base: 2000, lider: 'Militech', gob: 'la Administración Kress' }
+  };
+  const EX_IDS = ['ARA', 'MIL'];
+  const other = id => id === 'ARA' ? 'MIL' : 'ARA';
+  function initEx(id, phase, pw) {
+    const b = EXCHANGES[id].base;
+    return { level: b, phase, pw, pend: 0, pendWhy: '', vol: 0.9, vix: 15, rlo: b, rhi: b, peak: b, hist: [b], ph: [phase] };
+  }
+
+  /* ---------------- sectores y corpos (Cyberpunk RED, págs. 267-282) ---------------- */
+  const SECTORS = {
+    seguridad: 'Seguridad y fuerzas privadas',
+    armas: 'Armas y mercenarios',
+    biotec: 'Biotecnología',
+    alimentos: 'Alimentos y bebidas',
+    medios: 'Medios y entretenimiento',
+    energia: 'Petroquímica y energía',
+    ciberware: 'Ciberware y mejoras',
+    medicina: 'Medicina y emergencias',
+    datos: 'Comunicaciones y datos',
+    robotica: 'Robótica y maquinaria',
+    investigacion: 'Investigación privada',
+    finanzas: 'Finanzas e inversiones',
+    transporte: 'Vehículos y transporte',
+    otro: 'Otro rubro'
+  };
+  const RISK = {
+    defensiva: { nombre: 'Defensiva', beta: 0.6, idio: 0.04 },
+    estable: { nombre: 'Estable', beta: 0.85, idio: 0.06 },
+    normal: { nombre: 'Normal', beta: 1.0, idio: 0.07 },
+    agresiva: { nombre: 'Agresiva', beta: 1.3, idio: 0.09 },
+    especulativa: { nombre: 'Especulativa', beta: 1.6, idio: 0.12 }
+  };
+  const BARRIOS = ['el centro urbano en reconstrucción', 'la zona caliente', 'La Cañada', 'Pequeña Europa', 'Marina Superior',
+    'la Urbanización Watson', 'Pequeña China', 'el antiguo barrio japonés', 'la antigua zona de combate', 'Night City Sur',
+    'Heywood', 'la zona industrial de Heywood', 'Nuevo Westbrook', 'North Oak', 'Charter Hill', 'Rancho Coronado',
+    'el Parque de Pacífica', 'el Distrito de la Universidad'];
+  const BANDAS = ['la Garra del Tigre', 'los Hijos del Vudú', 'los Inquisidores', 'los Ironsights', 'la Legión Cromada Roja',
+    'Maelstrom', 'los Payasos', 'las Pirañas', 'los Vampiros Filarmónicos'];
+
+  const CATALOG = [
+    {
+      id: 'kiji', tk: 'ARA.K', name: 'Arasaka · Facción Kiji', short: 'Arasaka Kiji', ex: 'ARA', sector: 'seguridad',
+      sede: 'Tokio (Japón)', jefe: 'Hanako Arasaka', rostro: 'Hanako Arasaka', emp: '1.000.000 (todo el grupo)', barrio: 'el centro urbano en reconstrucción',
+      desc: 'El Faisán Verde (雉): la vieja guardia que continúa el régimen de Saburo Arasaka, con Hanako como cara visible. Quiere reconciliarse en paz con los Nuevos Estados Unidos y conservar los contratos de seguridad que Arasaka subcontrata en secreto por todo el mundo, con tropas que visten el uniforme del cliente.',
+      prod: ['seguridad corporativa', 'escoltas de élite', 'tropas subcontratadas'],
+      act: ['su torre de Tokio', 'un centro de entrenamiento de la vieja guardia', 'un depósito encubierto en el centro urbano en reconstrucción'],
+      riv: ['taka', 'hato', 'mti', 'dgrl'], rivx: [], beta: 1.0, xb: 0, idio: 0.05, p0: 412,
+      color: '#3d9a50', glyph: '雉', faction: 'arasaka', fname: 'Kiji', fbird: 'el Faisán Verde'
+    },
+    {
+      id: 'taka', tk: 'ARA.T', name: 'Arasaka · Facción Taka', short: 'Arasaka Taka', ex: 'ARA', sector: 'seguridad',
+      sede: 'Tokio (Japón)', jefe: 'Yorinobu Arasaka', rostro: 'Yorinobu Arasaka', emp: 'Desconocido', barrio: 'el antiguo barrio japonés',
+      desc: 'El Halcón (鷹): la facción renegada de Yorinobu, el segundo hijo de Saburo, que sobrevivió a la guerra poniendo un doble bajo las sondas del Asesino de Almas. Mientras su padre o la facción Kiji manden, va a seguir buscando su caída. Es el papel más volátil del grupo.',
+      prod: ['operaciones encubiertas', 'protección para clientes que nadie más acepta', 'inteligencia corporativa'],
+      act: ['un piso franco en el antiguo barrio japonés', 'un laboratorio clandestino en Pequeña China', 'un depósito encubierto en la zona caliente'],
+      riv: ['kiji', 'hato', 'mti'], rivx: [], beta: 1.35, xb: 0, idio: 0.09, p0: 188,
+      color: '#c97b1a', glyph: '鷹', faction: 'arasaka', fname: 'Taka', fbird: 'el Halcón'
+    },
+    {
+      id: 'hato', tk: 'ARA.H', name: 'Arasaka · Facción Hato', short: 'Arasaka Hato', ex: 'ARA', sector: 'seguridad',
+      sede: 'Tokio (Japón)', jefe: 'La Arasaka nacida en EE. UU.', rostro: 'Michiko Sanderson', emp: 'Desconocido', barrio: 'Marina Superior',
+      desc: 'La Paloma (鳩): la facción aliada con la Arasaka nacida en Estados Unidos, que usa a Michiko Sanderson, nieta de Saburo, como testaferro para ganar legitimidad cuando el viejo muera. Michiko no quiere saber nada de las maquinaciones de su familia. Sigue en parte el pulso de Washington.',
+      prod: ['consultoría de seguridad', 'escoltas para socios estadounidenses', 'lobby en Washington'],
+      act: ['sus oficinas de la costa oeste', 'una mansión de Marina Superior', 'un centro de datos en el Distrito de la Universidad'],
+      riv: ['kiji', 'taka'], rivx: [], beta: 0.85, xb: 0.25, idio: 0.07, p0: 236,
+      color: '#8aa4c0', glyph: '鳩', faction: 'arasaka', fname: 'Hato', fbird: 'la Paloma'
+    },
+    {
+      id: 'zhrf', tk: 'ZHRF', name: 'Zhirafa Fabricación Técnica', short: 'Zhirafa', ex: 'ARA', sector: 'robotica',
+      sede: 'Vladivostok (Rusia)', jefe: 'Artyom Sokolov', rostro: 'Artyom Sokolov', emp: '225.000', barrio: 'el centro urbano en reconstrucción',
+      desc: 'Drones, robótica autónoma y maquinaria de construcción. Explotó con el GRAF3, un robot de obra barato y fácil de reparar, y hoy vende los drones de seguridad Savanna a gobiernos y corpos. Su CEO es un ex edgerunner y persisten los rumores de dinero de la Bratva.',
+      prod: ['robots de obra GRAF3', 'drones Savanna Eagle', 'drones Savanna Panther'],
+      act: ['las fábricas que le compró a la difunta Adrek Robotics', 'su taller de mecanoides en el centro urbano', 'su oficina de Night City'],
+      riv: ['mti', 'sovl'], rivx: [], beta: 1.25, xb: 0, idio: 0.08, p0: 64, color: '#d9b334', glyph: 'Z'
+    },
+    {
+      id: 'sovl', tk: 'SOVL', name: 'SovOil', short: 'SovOil', ex: 'ARA', sector: 'energia',
+      sede: 'Moscú (Rusia)', jefe: 'Comité Central (composición desconocida)', rostro: 'Anatoly Novaragov', emp: '245.000', barrio: 'Pequeña Europa',
+      desc: 'El Combinado Petrolero Neosoviético: sentado sobre los mayores yacimientos que quedan, sabe que el crudo se termina y se diversifica hacia minería, astilleros, CHOOH2, aviación e informática. Tiene una guerra pendiente con Petrochem y un rostro que juega sucio con los mejores.',
+      prod: ['crudo siberiano', 'CHOOH2 bajo licencia', 'plásticos y sintéticos'],
+      act: ['los yacimientos de Siberia', 'sus astilleros del Pacífico', 'su oficina de Night City'],
+      riv: ['ptch', 'zhrf'], rivx: [], beta: 0.9, xb: 0, idio: 0.07, p0: 78, color: '#b8432b', glyph: 'S'
+    },
+    {
+      id: 'biot', tk: 'BIOT', name: 'Biotechnica', short: 'Biotechnica', ex: 'ARA', sector: 'biotec',
+      sede: 'La Jolla (California)', jefe: 'Nicolo Loggagia', rostro: 'Nicolo Loggagia', emp: '36.256', barrio: 'el Distrito de la Universidad',
+      desc: 'Ingeniería genética, microbiología y bioquímica. Tiene las patentes del CHOOH2 y cobra licencias a medio mundo, lo que la hace rica sin ser enorme. Su fundador quiere restaurar la biosfera con especies de reemplazo rediseñadas... y armadas.',
+      prod: ['el CHOOH2', 'especies de reemplazo', 'cepas de trigo modificado'],
+      act: ['sus laboratorios de La Jolla', 'su oficina de Night City', 'sus cultivos experimentales'],
+      riv: ['ptch'], rivx: [], beta: 1.1, xb: 0, idio: 0.08, p0: 214, color: '#1aa59a', glyph: 'B'
+    },
+    {
+      id: 'zgrt', tk: 'ZGRT', name: 'Ziggurat', short: 'Ziggurat', ex: 'ARA', sector: 'datos',
+      sede: 'Night City', jefe: 'UR', rostro: 'UR', emp: '115.000', barrio: 'el centro urbano en reconstrucción',
+      desc: 'La columna vertebral de las comunicaciones de la Era del Rojo: montó la CitiNet y la reserva de datos de Night City, y vive de cobrarle al gobierno, vender datos y publicidad en Garden. Su expansión a Londres y Melbourne choca, a los tiros, con competidores locales.',
+      prod: ['la CitiNet', 'Garden', 'Pregunta a Alex', 'BabelChat', 'ZPost'],
+      act: ['la reserva de datos de Night City', 'sus nodos de la CitiNet', 'sus oficinas de Londres y Melbourne'],
+      riv: ['n54'], rivx: ['WorldSat CommNet'], beta: 1.2, xb: 0, idio: 0.08, p0: 96, color: '#7a52d6', glyph: 'Z'
+    },
+    {
+      id: 'mti', tk: 'MTI', name: 'Militech International', short: 'Militech', ex: 'MIL', sector: 'armas',
+      sede: 'Washington D. C.', jefe: 'Gral. Donald Lundee (ret.)', rostro: 'la general Samantha Lee «Sammy Masacre Lee» Young', emp: '350.000 (+700.000 contratados por las FF. AA.)', barrio: 'Nuevo Westbrook',
+      desc: 'El mayor fabricante y vendedor de armas del mundo y un ejército mercenario en las sombras. Nacionalizada por los Nuevos Estados Unidos, reconstruye en secreto su viejo rol mientras Lundee sigue tomándose la guerra contra Arasaka como algo personal.',
+      prod: ['armamento militar', 'fusiles de asalto', 'blindados', 'munición inteligente'],
+      act: ['su sede de Washington', 'su oficina de Night City', 'sus depósitos cerca de la Base militar de NorCal'],
+      riv: ['kiji', 'taka', 'zhrf'], rivx: [], beta: 0.85, xb: 0, idio: 0.06, p0: 356, color: '#5b6672', glyph: 'M'
+    },
+    {
+      id: 'ptch', tk: 'PTCH', name: 'Petrochem', short: 'Petrochem', ex: 'MIL', sector: 'energia',
+      sede: 'Dallas (Estado Libre de Texas)', jefe: 'Angus Youngblood', rostro: 'Angus Youngblood', emp: '338.000', barrio: 'la zona industrial de Heywood',
+      desc: 'Mantiene el mundo andando: es el mayor productor de CHOOH2 (bajo licencia), dueña de millones de acres de trigo modificado y de más pozos que nadie, con un ejército digno de un país chico. Odia a Continental Brands y quiere tragarse a Biotechnica.',
+      prod: ['CHOOH2', 'crudo y plásticos', 'trigo T. megasuavis'],
+      act: ['sus pozos de Texas y Alaska', 'sus campos del Medio Oeste', 'su refinería de la zona industrial de Heywood'],
+      riv: ['cntb', 'sovl', 'biot'], rivx: [], beta: 0.95, xb: 0, idio: 0.06, p0: 168, color: '#c8641b', glyph: 'P'
+    },
+    {
+      id: 'cntb', tk: 'CNTB', name: 'Continental Brands', short: 'Continental Brands', ex: 'MIL', sector: 'alimentos',
+      sede: 'Tulsa (Oklahoma)', jefe: 'Olivia Forsythe', rostro: 'Olivia Forsythe', emp: '147.000', barrio: 'Heywood',
+      desc: 'Alimentos y bebidas orgánicos y sintéticos. Nació robándole media agroindustria a Petrochem (y al juez). Su rostro, Olivia Forsythe, odia ser «la Reina del Pienso», la mascota de sus tiendas Oasis, que venden solo sus marcas y premian o castigan a barrios enteros con el programa de fidelidad Comunidad Oasis.',
+      prod: ['pienso', 'ChocoPienso', 'Triti-Fizz', 'hamburguesas Moo-Moo'],
+      act: ['sus tiendas Oasis', 'sus gasolineras CHOOH-4U', 'su planta de pienso de Heywood'],
+      riv: ['ptch'], rivx: [], beta: 0.7, xb: 0, idio: 0.06, p0: 42, color: '#d6457e', glyph: 'C'
+    },
+    {
+      id: 'rkln', tk: 'RKLN', name: 'Rocklin Augmentics', short: 'Rocklin', ex: 'MIL', sector: 'ciberware',
+      sede: 'Austin (Estado Libre de Texas)', jefe: 'Jacinda Hidalgo', rostro: 'Jacinda Hidalgo', emp: '125.000', barrio: 'Night City Sur',
+      desc: 'Cibernética estadounidense robusta con diseño de autor: extremidades que se ven descaradamente artificiales y se venden como pan caliente. Sin plantas en el extranjero y con fama populista, arrastra la sospecha de experimentos ilegales con IA.',
+      prod: ['ciberextremidades', 'mejoras endoestructurales', 'la serie de autor de Visser', 'la línea Hamilton Welch'],
+      act: ['sus clínicas de Night City', 'sus plantas de Texas'],
+      riv: [], rivx: ['Raven Microcybernetics', 'Kiroshi Optics'], beta: 1.3, xb: 0, idio: 0.08, p0: 122, color: '#2c7be5', glyph: 'R'
+    },
+    {
+      id: 'n54', tk: 'N54', name: 'Network 54', short: 'Network 54', ex: 'MIL', sector: 'medios',
+      sede: 'Santa Fe (Nuevo México)', jefe: 'Michelle Dreyer', rostro: 'Michelle Dreyer', emp: '62.000', barrio: 'Charter Hill',
+      desc: 'La cadena que monopoliza el canal 54 en todo el país: noticieros cada dos horas, series subvencionadas y realities armados. Su dueña, viuda del fundador, ya es casi por completo una conversión de cuerpo entero.',
+      prod: ['News 54', '«Cocinando con pienso»', '«La pasión dorada»', '«Los rescatadores de la zona caliente»'],
+      act: ['su filial de Night City', 'el rancho Fifty Pines'],
+      riv: ['zgrt'], rivx: [], beta: 1.0, xb: 0, idio: 0.07, p0: 58, color: '#0e9ad6', glyph: '54'
+    },
+    {
+      id: 'tti', tk: 'TTI', name: 'Trauma Team International', short: 'Trauma Team', ex: 'MIL', sector: 'medicina',
+      sede: 'Seattle (Washington)', jefe: 'Carrie Lachanan y Bob Jones', rostro: 'Carrie Lachanan y Bob Jones', emp: '15.000', barrio: 'Marina Superior',
+      desc: 'Ambulancias blindadas y atención de emergencia para más de quince millones de clientes con tarjeta. Sobrevivió a la guerra como proveedor regional, corta de repuestos para sus AV-4 y de tecnomédicos. Cuanta más violencia hay, más tarjetas vende: le cuesta bajar y le cuesta subir.',
+      prod: ['tarjetas Trauma Team', 'rescates en AV-4', 'enfermerías con quirófano'],
+      act: ['su flota de AV-4', 'sus franquicias de Night City', 'su hangar de Marina Superior'],
+      riv: [], rivx: [], beta: 0.35, xb: 0, idio: 0.006, p0: 148, color: '#1d4ed8', glyph: 'TT', special: 'trauma'
+    },
+    {
+      id: 'dgrl', tk: 'DGRL', name: 'Danger Girl', short: 'Danger Girl', ex: 'MIL', sector: 'investigacion',
+      sede: 'Night City', jefe: 'Michiko Sanderson', rostro: 'Michiko Sanderson', emp: '1.800', barrio: 'Marina Superior',
+      desc: 'Detectives privados para famosos y gente importante, con un logo rosa que engaña. Por detrás, Michiko Sanderson (de soltera, Arasaka) cumple su trato con la presidenta Kress: desmantelar cualquier operación de Arasaka en suelo estadounidense. Papel chico y muy nervioso.',
+      prod: ['investigaciones para famosos', 'recuperación de personas y bienes', 'contrainteligencia'],
+      act: ['su oficina de Night City', 'los archivos de la finca de New Westbrook'],
+      riv: ['taka', 'kiji'], rivx: [], beta: 0.6, xb: 0, idio: 0.1, p0: 27, color: '#ff4fa3', glyph: 'DG'
+    }
+  ];
+
+  const DEFAULT_CFG = { startEd: 2000, fee: 0, ttT: 10, open: true, drift: 2, contagion: true, showPhase: false };
+
+  function initialState(opts) {
+    opts = opts || {};
+    const corps = {}, order = [];
+    for (const c of CATALOG) {
+      const k = clone(c);
+      k.price = k.p0; k.hist = [k.p0]; k.listed = 0;
+      corps[k.id] = k; order.push(k.id);
+    }
+    return {
+      v: 1, week: 0, start: opts.start || '2045-03-06',
+      cfg: Object.assign({}, DEFAULT_CFG, opts.cfg || {}),
+      ex: { ARA: initEx('ARA', 'acum', 2), MIL: initEx('MIL', 'alza', 2) },
+      corps, order, sum: []
+    };
+  }
+
+  /* ---------------- fechas ---------------- */
+  const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+  const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  function weekDate(start, w) {
+    const p = String(start || '2045-03-06').split('-').map(Number);
+    const d = new Date(Date.UTC(p[0], (p[1] || 1) - 1, p[2] || 1));
+    d.setUTCDate(d.getUTCDate() + 7 * w);
+    return d.toISOString().slice(0, 10);
+  }
+  function dateParts(iso) {
+    const p = String(iso).split('-').map(Number);
+    const d = new Date(Date.UTC(p[0], p[1] - 1, p[2]));
+    return { dia: DIAS[d.getUTCDay()], n: p[2], mes: MESES[p[1] - 1], anio: p[0] };
+  }
+  const fechaLarga = iso => { const f = dateParts(iso); return f.dia + ' ' + f.n + ' de ' + f.mes + ' de ' + f.anio; };
+  const fechaCorta = iso => { const f = dateParts(iso); return f.n + ' ' + f.mes.slice(0, 3) + ' ' + f.anio; };
+
+  /* ---------------- simulación de una semana ---------------- */
+  function trauma(e, R, n, T) {
+    const small = 0.003 * corpShock(n);
+    if (e <= T) return Math.min(-0.002, 0.4 * R + small);            // solo cae en lo peor, y bastante menos que el resto
+    let base;
+    if (e <= 10) base = 0.002 + 0.003 * (10 - e) / 9;                 // bear duro por encima del umbral (si la Mano Negra lo bajó)
+    else if (e <= 20) base = 0.0015 + 0.0035 * (20 - e) / 9;         // bear: sube poco (más violencia, más tarjetas)
+    else if (e <= 40) base = 0.0005 + 0.0025 * (e - 21) / 19;        // lateral: sube un pelito
+    else if (e <= 50) base = 0.004 + 0.005 * (e - 41) / 9;           // bull: sube algo más
+    else base = 0.008 + 0.007 * (e - 51) / 9;                        // bull duro: reticente a la suba
+    return Math.max(0.0005, base + small);
+  }
+
+  function simulateWeek(state, opts) {
+    opts = opts || {};
+    const rng = opts.rng || makeRng(opts.seed);
+    const cfg = Object.assign({}, DEFAULT_CFG, state.cfg || {});
+    const week = state.week + 1;
+    const nat = {};
+    for (const id of EX_IDS) {
+      const f = opts.force && Number(opts.force[id]);
+      nat[id] = (f >= 1 && f <= 60) ? Math.round(f) : d60(rng);
+    }
+    const ex = {};
+    for (const id of EX_IDS) {
+      const s = state.ex[id], n = nat[id];
+      const mods = [];
+      const pm = phaseMod(s);
+      if (pm) mods.push({ k: 'fase', label: 'Fase: ' + PHASES[s.phase].nombre, v: pm });
+      if (cfg.drift) mods.push({ k: 'deriva', label: 'Deriva corporativa', v: Number(cfg.drift) || 0 });
+      if (cfg.contagion !== false) {
+        const c = contagion(nat[other(id)]);
+        if (c) mods.push({ k: 'contagio', label: 'Contagio desde la ' + EXCHANGES[other(id)].nombre, v: c });
+      }
+      if (s.pend) mods.push({ k: 'arrastre', label: s.pendWhy || 'Arrastre de la semana anterior', v: s.pend });
+      const gm = opts.extra && Number(opts.extra[id]);
+      if (gm) mods.push({ k: 'mano', label: 'Mano Negra', v: Math.round(gm) });
+      const tot = mods.reduce((a, m) => a + m.v, 0);
+      const e = n === 1 ? 1 : n === 60 ? 60 : clamp(n + tot, 2, 59);
+      const st = stepPhase(s, n, e);
+      let R = baseReturn(e) * s.vol + (rng() * 2 - 1) * TUNE.noise * s.vol;
+      R = clamp(R, -0.6, 0.6);
+      ex[id] = {
+        n, mods, tot, e, b: band(e), int: intensity(e), ev: st.ev, from: s.phase, to: st.next,
+        pw: s.pw || 0, pend: st.pend, pendWhy: st.pendWhy, R, prev: s.level, level: round2(s.level * (1 + R)),
+        hint: rng() < 0.7
+      };
+    }
+    const corps = {};
+    const list = (state.order || []).filter(id => state.corps[id] && !state.corps[id].off);
+    for (const id of list) {
+      const c = state.corps[id];
+      const f = opts.forceCorp && Number(opts.forceCorp[id]);
+      const n = (f >= 1 && f <= 60) ? Math.round(f) : d60(rng);
+      const X = ex[c.ex] || ex.ARA, Y = ex[other(c.ex)];
+      let mkt = (c.beta == null ? 1 : c.beta) * X.R + (c.xb || 0) * Y.R;
+      let idio = (c.idio == null ? 0.07 : c.idio) * corpShock(n) + (rng() * 2 - 1) * 0.003;
+      let r, why;
+      if (c.special === 'trauma') {
+        r = trauma(X.e, X.R, n, cfg.ttT == null ? 10 : Number(cfg.ttT));
+        why = 'trauma'; mkt = r; idio = 0;
+      } else {
+        r = mkt + idio;
+        why = Math.abs(idio) > Math.abs(mkt) ? 'corp' : 'mkt';
+      }
+      corps[id] = { n, b: band(n), mkt, idio, r, why, fac: 0, riv: 0 };
+    }
+    /* lucha de facciones */
+    let faction = null;
+    const fac = list.filter(id => state.corps[id].faction);
+    if (fac.length >= 2) {
+      const sorted = fac.slice().sort((a, b) => corps[b].n - corps[a].n);
+      const top = sorted[0], bot = sorted[sorted.length - 1];
+      const spread = corps[top].n - corps[bot].n;
+      if (spread >= 8) {
+        const fb = 0.01 + 0.03 * spread / 59;
+        corps[top].r += fb; corps[top].fac = fb;
+        corps[bot].r -= fb; corps[bot].fac = -fb;
+        faction = { top, bot, fb, spread };
+      } else faction = { top: null, bot: null, fb: 0, spread, tregua: true };
+    }
+    /* golpes entre rivales */
+    const links = [];
+    for (const id of list) {
+      const o = corps[id], c = state.corps[id];
+      if (!(o.n <= 5 || o.n >= 56) || c.special === 'trauma') continue;
+      const rivs = (c.riv || []).filter(k => corps[k] && k !== id && state.corps[k].special !== 'trauma');
+      if (!rivs.length) continue;
+      const rv = pick(rng, rivs);
+      const eff = clamp(-0.3 * o.idio, -0.03, 0.03);
+      corps[rv].r += eff; corps[rv].riv += eff;
+      links.push({ from: id, to: rv, eff });
+    }
+    for (const id of list) {
+      const o = corps[id], c = state.corps[id];
+      o.r = clamp(o.r, -0.75, 1.5);
+      o.prev = c.price;
+      o.price = Math.max(0.5, round2(c.price * (1 + o.r)));
+      o.r = o.price / o.prev - 1;
+    }
+    return {
+      week, date: weekDate(state.start, week), seed: rng.seed, newsSeed: Math.floor(rng() * 4294967296), ttT: cfg.ttT,
+      ex, corps, faction, links, edited: false
+    };
+  }
+
+  /* Recalcula niveles y precios después de que la Mano Negra edita porcentajes. */
+  function recalc(state, d) {
+    for (const id of EX_IDS) {
+      const x = d.ex[id]; if (!x) continue;
+      x.prev = state.ex[id].level; x.level = round2(x.prev * (1 + x.R));
+    }
+    for (const id in d.corps) {
+      const o = d.corps[id], c = state.corps[id]; if (!c) continue;
+      o.prev = c.price; o.price = Math.max(0.5, round2(c.price * (1 + o.r)));
+    }
+    return d;
+  }
+
+  function summaryOf(d) {
+    const s = { w: d.week, d: d.date };
+    for (const id of EX_IDS) {
+      const x = d.ex[id];
+      s[id] = { n: x.n, tot: x.tot, e: x.e, b: x.b, ev: x.ev, f: x.from, t: x.to, R: Math.round(x.R * 1e5) / 1e5, L: x.level };
+    }
+    return s;
+  }
+
+  /* Aplica un borrador publicado. Devuelve el estado nuevo y lo necesario para deshacer. */
+  function applyDraft(state, d) {
+    const s = clone(state);
+    const undo = { ex: {}, prices: {}, week: state.week };
+    for (const id of EX_IDS) {
+      const e = s.ex[id], x = d.ex[id];
+      undo.ex[id] = { level: e.level, phase: e.phase, pw: e.pw, pend: e.pend, pendWhy: e.pendWhy, vol: e.vol, vix: e.vix, rlo: e.rlo, rhi: e.rhi, peak: e.peak };
+      const L = round2(e.level * (1 + x.R));
+      x.level = L;
+      e.level = L; e.hist.push(L); e.ph.push(x.from);
+      if (x.to !== e.phase) {
+        e.phase = x.to; e.pw = 0;
+        if (x.to === 'acum' || x.to === 'dist') { e.rlo = L; e.rhi = L; }
+      } else {
+        e.pw = (e.pw || 0) + 1;
+        if (e.phase === 'acum' || e.phase === 'dist') { e.rlo = Math.min(e.rlo, L); e.rhi = Math.max(e.rhi, L); }
+      }
+      e.pend = x.pend || 0; e.pendWhy = x.pendWhy || '';
+      e.vol = nextVol(e.vol, x.R);
+      e.vix = vixOf(e.vol, x.R);
+      e.peak = Math.max(e.peak, L);
+    }
+    for (const id of s.order) {
+      const c = s.corps[id]; if (!c) continue;
+      undo.prices[id] = c.price;
+      if (d.corps[id]) c.price = d.corps[id].price;
+      c.hist.push(c.price);
+    }
+    s.week = d.week;
+    s.sum.push(summaryOf(d));
+    return { state: s, undo };
+  }
+
+  function undoWeek(state, undo) {
+    const s = clone(state);
+    if (!s.week) return s;
+    for (const id of EX_IDS) {
+      const e = s.ex[id], u = undo && undo.ex && undo.ex[id];
+      if (e.hist.length > 1) { e.hist.pop(); e.ph.pop(); }
+      if (u) Object.assign(e, u); else e.level = e.hist[e.hist.length - 1];
+    }
+    for (const id of s.order) {
+      const c = s.corps[id]; if (!c) continue;
+      if (c.listed >= s.week) { c.listed = s.week - 1; continue; }
+      if (c.hist.length > 1) c.hist.pop();
+      c.price = (undo && undo.prices && undo.prices[id] != null) ? undo.prices[id] : c.hist[c.hist.length - 1];
+    }
+    s.sum.pop();
+    s.week -= 1;
+    return s;
+  }
+
+  /* ---------------- cuentas ---------------- */
+  function holdingsValue(acc, state) {
+    let v = 0;
+    const pos = (acc && acc.pos) || {};
+    for (const id in pos) { const c = state.corps[id]; if (c && pos[id] && pos[id].q > 0) v += pos[id].q * c.price; }
+    return round2(v);
+  }
+  const totalValue = (acc, state) => round2((Number(acc && acc.ed) || 0) + holdingsValue(acc, state));
+
+  /* Ejecuta una orden a mercado sobre una copia de la cuenta. */
+  function trade(acc, state, corpId, side, qty, by) {
+    const c = state.corps[corpId];
+    qty = Math.floor(Number(qty));
+    if (!c) throw new Error('Esa corpo no cotiza.');
+    if (c.off) throw new Error('La cotización de ' + c.short + ' está suspendida.');
+    if (!(qty > 0)) throw new Error('La cantidad tiene que ser un número entero mayor que cero.');
+    const a = clone(acc || {});
+    a.pos = a.pos || {}; a.log = a.log || []; a.ed = Number(a.ed) || 0;
+    const fee = Math.max(0, Number(state.cfg && state.cfg.fee) || 0) / 100;
+    const p = c.price;
+    const pos = a.pos[corpId] || { q: 0, c: 0 };
+    let ed;
+    if (side === 'C') {
+      const cost = round2(qty * p * (1 + fee));
+      if (cost > a.ed + 1e-9) throw new Error('No te alcanza: necesitás ' + money(cost) + ' y tenés ' + money(a.ed) + '.');
+      a.ed = round2(a.ed - cost); pos.q += qty; pos.c = round2(pos.c + cost); ed = -cost;
+    } else if (side === 'V') {
+      if (qty > pos.q) throw new Error('Solo tenés ' + pos.q + ' títulos de ' + c.short + '.');
+      const avg = pos.q ? pos.c / pos.q : 0;
+      const got = round2(qty * p * (1 - fee));
+      a.ed = round2(a.ed + got); pos.c = round2(pos.c - avg * qty); pos.q -= qty; ed = got;
+      if (pos.q === 0) pos.c = 0;
+    } else throw new Error('Operación desconocida.');
+    a.pos[corpId] = pos;   // q = 0 se guarda igual: las escrituras parciales fusionan objetos
+    a.log.unshift({ t: Date.now(), w: state.week, k: side, id: corpId, q: qty, p, ed, by: by || null });
+    if (a.log.length > 80) a.log.length = 80;
+    return a;
+  }
+
+  /* ---------------- formato ---------------- */
+  let NF2, NF0;
+  try { NF2 = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); NF0 = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 }); }
+  catch (e) { NF2 = { format: x => x.toFixed(2) }; NF0 = { format: x => String(Math.round(x)) }; }
+  const num2 = x => NF2.format(Number(x) || 0);
+  const num0 = x => NF0.format(Number(x) || 0);
+  const money = x => num2(x) + ' Ed';
+  const pct = (r, digits) => {
+    const v = (Number(r) || 0) * 100, dg = digits == null ? 1 : digits;
+    const s = Math.abs(v).toFixed(dg).replace('.', ',');
+    return (v > 0.00001 ? '+' : v < -0.00001 ? '−' : '') + s + ' %';
+  };
+  const pctAbs = (r, digits) => Math.abs((Number(r) || 0) * 100).toFixed(digits == null ? 1 : digits).replace('.', ',') + ' %';
+
+  Object.assign(NC, {
+    makeRng, d60, pick, clamp, round2, clone,
+    TUNE, BANDS, band, intensity, baseReturn, corpShock,
+    PHASES, EVENTS, phaseMod, stepPhase, contagion, nextVol, vixOf,
+    EXCHANGES, EX_IDS, other, SECTORS, RISK, BARRIOS, BANDAS, CATALOG, DEFAULT_CFG,
+    initialState, weekDate, dateParts, fechaLarga, fechaCorta,
+    simulateWeek, recalc, applyDraft, undoWeek, summaryOf, trauma,
+    holdingsValue, totalValue, trade, num2, num0, money, pct, pctAbs
+  });
+  if (typeof module !== 'undefined' && module.exports) module.exports = NC;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
