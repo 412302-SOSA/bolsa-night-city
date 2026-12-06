@@ -393,6 +393,54 @@
   }
 
   /* ================= vistas ================= */
+  /* ---- resumen de lo que pasó desde la última visita (se guarda en este navegador) ---- */
+  const seenKey = () => 'ncx-seen-' + (myAccId() || S.me.id || 'anon');
+  function getSeen() { try { return JSON.parse(localStorage.getItem(seenKey()) || 'null'); } catch (e) { return null; } }
+  function markSeen() {
+    const id = myAccId(), a = id && S.accounts[id];
+    try { localStorage.setItem(seenKey(), JSON.stringify({ w: S.market.week, v: a ? NC.totalValue(a, S.market) : null, t: Date.now() })); } catch (e) { }
+  }
+  const priceAgo = (c, k) => c.hist && c.hist.length > k ? c.hist[c.hist.length - 1 - k] : null;
+  function sinceCard() {
+    const m = S.market, seen = getSeen();
+    if (!m.week) return '';
+    if (!seen) { markSeen(); return ''; }
+    const wk = m.week - (seen.w || 0);
+    if (wk <= 0) return '';
+    const id = myAccId(), a = id && S.accounts[id];
+    if (a && seen.v == null) { seen.v = NC.totalValue(a, m); try { localStorage.setItem(seenKey(), JSON.stringify(seen)); } catch (e) { } }
+    const li = [];
+    li.push('<li>Pasaron <b>' + wk + (wk === 1 ? ' semana' : ' semanas') + '</b>: hay noticiero nuevo. <a href="#noticiero">Leerlo</a></li>');
+    if (a && seen.v != null) {
+      const v = NC.totalValue(a, m), dv = v - seen.v, r = seen.v ? dv / seen.v : 0;
+      li.push('<li>Tu cuenta ' + (dv >= 0 ? 'ganó' : 'perdió') + ' <b class="' + cls(dv) + '">' + esc(NC.money(Math.abs(dv))) + '</b> (' + esc(NC.pct(r)) + '): ahora vale ' + esc(NC.money(v)) + '.</li>');
+      const mine = Object.keys(a.pos || {}).filter(k => a.pos[k] && a.pos[k].q > 0 && m.corps[k]).map(k => { const c = m.corps[k], p0 = priceAgo(c, wk); return { c, r: p0 ? c.price / p0 - 1 : 0 }; }).sort((x, y) => Math.abs(y.r) - Math.abs(x.r));
+      if (mine.length && mine[0].r) li.push('<li>De lo tuyo, lo que más se movió fue <b>' + esc(mine[0].c.short) + '</b>: <span class="' + cls(mine[0].r) + '">' + esc(NC.pct(mine[0].r)) + '</span>.</li>');
+      if (a.play && a.play.w === m.week && a.play.st) li.push('<li>Tu jugada de la semana ' + m.week + (a.play.st === 'ok' ? ' se aplicó.' : a.play.st === 'no' ? ' fue rechazada por la Mano Negra.' : ' no llegó a aprobarse.') + '</li>');
+    }
+    const all = m.order.filter(k => m.corps[k] && !m.corps[k].off).map(k => { const c = m.corps[k], p0 = priceAgo(c, wk); return { c, r: p0 ? c.price / p0 - 1 : 0 }; }).sort((x, y) => y.r - x.r);
+    if (all.length > 1) li.push('<li>En el mercado: la que más subió fue <b>' + esc(all[0].c.short) + '</b> (<span class="up">' + esc(NC.pct(all[0].r)) + '</span>) y la que más cayó, <b>' + esc(all[all.length - 1].c.short) + '</b> (<span class="' + cls(all[all.length - 1].r) + '">' + esc(NC.pct(all[all.length - 1].r)) + '</span>).</li>');
+    return '<section class="since"><h2 class="h3">Desde tu última visita</h2><ul>' + li.join('') + '</ul><div class="btns"><button class="btn sm" data-act="seen">Entendido</button></div></section>';
+  }
+
+  /* ---- títulos del ranking ---- */
+  function rankTitles(ids, m) {
+    const t = {}; ids.forEach(id => { t[id] = []; });
+    if (ids.length < 2) return t;
+    const wkr = id => { const vh = S.accounts[id].vh || []; return vh.length > 1 && vh[vh.length - 2][1] ? vh[vh.length - 1][1] / vh[vh.length - 2][1] - 1 : 0; };
+    t[ids[0]].push('Lobo de Charter Hill');
+    t[ids[ids.length - 1]].push('Fundido de Heywood');
+    const byWk = ids.slice().sort((a, b) => wkr(b) - wkr(a));
+    if (wkr(byWk[0]) > 0.005) t[byWk[0]].push('Racha caliente');
+    if (wkr(byWk[byWk.length - 1]) < -0.005) t[byWk[byWk.length - 1]].push('Sangrando');
+    for (const id of ids) {
+      const a = S.accounts[id], tot = NC.totalValue(a, m), npos = Object.keys(a.pos || {}).filter(k => a.pos[k] && a.pos[k].q > 0 && m.corps[k]).length;
+      if (tot > 0 && a.ed / tot > 0.9) t[id].push('Colchón de eddies');
+      if (npos >= 5) t[id].push('Cartera de corpo');
+    }
+    return t;
+  }
+
   function intelBanner() {
     const id = myAccId(), a = id && S.accounts[id];
     return a && a.intel && a.intel.w === S.market.week + 1 && a.intel.text ? '<p class="intel">' + esc(a.intel.text) + '</p>' : '';
@@ -407,6 +455,7 @@
       const e = m.ex[id], X = NC.EXCHANGES[id], R = s && s[id] ? s[id].R : 0;
       return '<a class="ix" href="#bn-' + id + '" data-act="ix-go" data-id="' + id + '"><span class="ix-n">' + esc(X.idx) + '</span><span class="ix-x">' + esc(X.nombre) + '</span><b class="num">' + esc(NC.num2(e.level)) + '</b><span class="chg ' + cls(R) + '">' + esc(NC.pct(R)) + '</span></a>';
     }).join('') + '</nav>';
+    h = sinceCard() + h;
     h += '<div class="boards">' + NC.EX_IDS.map(board).join('') + '</div>';
     return h;
   }
@@ -550,12 +599,13 @@
     const ids = Object.keys(S.accounts).sort((a, b) => NC.totalValue(S.accounts[b], m) - NC.totalValue(S.accounts[a], m));
     let h = '<h1 class="h1">Ranking de inversores</h1><p class="sub">Valor total de cada cuenta a los precios de hoy.</p>';
     if (!ids.length) return h + '<div class="empty">Todavía nadie abrió una cuenta.</div>';
+    const titles = rankTitles(ids, m);
     h += '<div class="panel" style="margin-top:12px"><div class="scroll"><table class="tbl stack"><thead><tr><th>#</th><th>Inversor</th><th class="r">Valor total</th><th class="r">Ed líquido</th><th class="r">En acciones</th><th class="r">Última semana</th></tr></thead><tbody>';
     ids.forEach((id, i) => {
       const a = S.accounts[id], tot = NC.totalValue(a, m), vh = a.vh || [];
       const wk = vh.length > 1 && vh[vh.length - 2][1] ? vh[vh.length - 1][1] / vh[vh.length - 2][1] - 1 : 0;
       const real = a.owner && S.names[a.owner];
-      h += '<tr' + (id === myAccId() ? ' class="me"' : '') + '><td data-l="Puesto">' + (i + 1) + '</td><td data-l="Inversor"><b>' + esc(accName(id, a)) + '</b>' + (real && real !== a.alias ? ' <small class="sub">' + esc(real) + '</small>' : '') + (!a.owner ? ' <span class="pill">manual</span>' : '') + '</td><td class="r num" data-l="Valor total"><b>' + esc(NC.money(tot)) + '</b></td><td class="r num" data-l="Ed líquido">' + esc(NC.money(a.ed)) + '</td><td class="r num" data-l="En acciones">' + esc(NC.money(NC.holdingsValue(a, m))) + '</td><td class="r ' + cls(wk) + '" data-l="Última semana">' + esc(NC.pct(wk)) + '</td></tr>';
+      h += '<tr' + (id === myAccId() ? ' class="me"' : '') + '><td data-l="Puesto">' + (i + 1) + '</td><td data-l="Inversor"><div class="inv"><b>' + esc(accName(id, a)) + '</b>' + (real && real !== a.alias ? ' <small class="sub">' + esc(real) + '</small>' : '') + (!a.owner ? ' <span class="pill">manual</span>' : '') + (titles[id].length ? '<span class="titles">' + titles[id].map(x => '<span class="pill title">' + esc(x) + '</span>').join('') + '</span>' : '') + '</div></td><td class="r num" data-l="Valor total"><b>' + esc(NC.money(tot)) + '</b></td><td class="r num" data-l="Ed líquido">' + esc(NC.money(a.ed)) + '</td><td class="r num" data-l="En acciones">' + esc(NC.money(NC.holdingsValue(a, m))) + '</td><td class="r ' + cls(wk) + '" data-l="Última semana">' + esc(NC.pct(wk)) + '</td></tr>';
     });
     return h + '</tbody></table></div></div>';
   }
@@ -1381,6 +1431,7 @@
     if (b.tagName === 'BUTTON' && b.type !== 'submit') ev.preventDefault();
     try {
       switch (act) {
+        case 'seen': markSeen(); render(); break;
         case 'play-ok': case 'play-no': {
           const a = S.accounts[id]; if (!a || !a.play) break;
           const p = fullPlay(Object.assign({}, a.play, { st: act === 'play-ok' ? 'ok' : 'no' }));
