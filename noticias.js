@@ -505,6 +505,38 @@
   const GANCHO_FAC = 'Una célula de la facción {ganadora} necesita gente sin vínculos para golpear a la facción {perdedora} en {barrio}. Paga en efectivo y en favores.';
   const GANCHO_CRASH = 'En medio del pánico, un corredor de bolsa de Charter Hill quiere que alguien «recupere» los fondos que le robaron a su clienta.';
 
+  /* ---------------- la mesa: eventos de la partida y jugadas de los jugadores ---------------- */
+  const EVT = {
+    corp: {
+      down: [['Último momento: golpe a {corp}', 'Algo se rompió en {act} y en Charter Hill ya lo sabe todo el mundo. {Jefe} no atiende el teléfono.'],
+        ['Escándalo en {corp}: los inversores salen corriendo', 'Las imágenes de lo que pasó en {barrio} circulan por todas las screamsheets. {Corp} habla de «un incidente aislado». Nadie le cree.'],
+        ['{Corp}, en llamas (literalmente, según los vecinos de {barrio})', 'Fuentes de la calle confirman que lo de {act} no fue un accidente. Alguien le tiene ganas a {corp}, y parece que tiene con qué.']],
+      up: [['Último momento: {corp} pega el gran golpe', 'Lo de esta semana en {barrio} le salió redondo a {corp}. {Jefe} sonríe en todas las pantallas.'],
+        ['{Corp} se queda con todo', 'Nadie sabe bien cómo, pero {corp} terminó la semana con {prod} en boca de todos y la competencia mirando de afuera.']],
+      reDown: ' En la bolsa lo pagó caro: {corp} cerró {spct}, a {precio}.',
+      reUp: ' La bolsa lo festejó: {corp} cerró {spct}, a {precio}.'
+    },
+    ex: {
+      down: [['Último momento: sacudón en {bolsa}', 'Lo que pasó esta semana en {ciudad} cayó como una bomba en las pantallas. Los fondos venden primero y preguntan después.']],
+      up: [['Último momento: viento a favor para {bolsa}', 'La noticia que llegó desde {ciudad} puso de buen humor a los corredores. Hasta los de Charter Hill sonríen.']],
+      re: ' El {idx} cerró {spct}, en {nivel}.'
+    }
+  };
+  const JUG = {
+    up: ['Alguien anduvo hablando maravillas de {bolsa} en los bares de {barrio}, y los rumores empujaron para arriba.',
+      'Un analista de N54 apareció con un auto nuevo y recomendaciones muy optimistas sobre {bolsa}. Pura casualidad, seguro.',
+      'Corre la voz en {barrio}: «{bolsa} es el negocio del año». Nadie sabe quién lo dijo primero, pero todos compraron.'],
+    down: ['En {barrio} corre el rumor de que {bolsa} está podrida por dentro. Nadie sabe quién lo largó, pero se vendió igual.',
+      'Un periodista de screamsheet publicó una nota lapidaria sobre {bolsa}. Dicen que le pagaron bien.',
+      'Alguien repartió eddies entre los corredores para que hablaran mal de {bolsa}. Funcionó.'],
+    back: ['Alguien intentó mover {bolsa} con un rumor plantado en {barrio}, pero le salió al revés: el mercado hizo justo lo contrario.',
+      'Un soborno mal hecho llegó a los oídos equivocados y {bolsa} reaccionó al revés de lo que alguien quería. Amateurs.'],
+    hack: ['Netwatch investiga una intrusión en los servidores de {bolsa}: durante tres minutos, los números dijeron lo que alguien quería.',
+      'Un fantasma pasó por la red de {bolsa} y dejó las cotizaciones torcidas. Los técnicos todavía no encuentran por dónde entró.'],
+    netwatch: ['Netwatch rastreó un intento de intrusión en {bolsa} hasta un nodo de {barrio}. Dicen que ya tienen una pista.'],
+    gancho: 'Netwatch sigue el rastro de quien intentó hackear {bolsa}: {nombre} tiene un agente vestido de gris siguiéndole los pasos.'
+  };
+
   /* ---------------- cierre ---------------- */
   const OUTRO = [
     'Eso es todo por hoy. Mantené los implantes cargados, la tarjeta de Trauma Team al día y las manos lejos de las acciones que no entendés. Soy {ancla}, esto fue Bolsa al Rojo Vivo. ¡Nos vemos la semana que viene, Night City!',
@@ -547,6 +579,7 @@
     return m <= -3 ? 'panico' : m <= -1 ? 'malo' : m === 0 ? 'mixto' : m <= 2 ? 'bueno' : 'euforia';
   }
 
+  const conArt = id => (/^Bolsa/.test(NC.EXCHANGES[id].nombre) ? 'la ' : 'el ') + NC.EXCHANGES[id].nombre;
   function compose(state, d, rng) {
     const E = NC.EXCHANGES, Bn = NC.BARRIOS, Bd = NC.BANDAS;
     rng = rng || NC.makeRng(d.newsSeed);
@@ -586,6 +619,24 @@
     const mk = moodKey(d);
     const out = { mood: mk, intro: fill(pick(rng, INTRO[mk]), base, rng), items: [], street: [], hooks: [], outro: '', sponsor: '' };
 
+    /* 0. lo que pasó en la mesa: eventos de la partida primero */
+    const table = d.table || {}, evCorps = new Set();
+    for (const ev of table.events || []) {
+      const [kind, tid] = String(ev.target || '').split(':');
+      const down = Number(ev.imp) < 0;
+      if (kind === 'corp' && state.corps[tid] && d.corps[tid]) {
+        const ctx = corpCtx(tid), tpl = pick(rng, EVT.corp[down ? 'down' : 'up']), c = state.corps[tid];
+        const title = ev.title ? fill(ev.title, ctx, rng) : fill(tpl[0], ctx, rng);
+        const body = (ev.text ? fill(ev.text, ctx, rng) : fill(tpl[1], ctx, rng)) + ' ' + fill(d.corps[tid].r < 0 ? EVT.corp.reDown : EVT.corp.reUp, ctx, rng);
+        evCorps.add(tid);
+        out.items.push({ k: 'evt', id: tid, tag: 'Último momento · ' + c.tk + ' ' + NC.pct(d.corps[tid].r), title, body });
+      } else if (kind === 'ex' && d.ex[tid] && E[tid]) {
+        const ctx = Object.assign(exCtx(tid), { bolsa: conArt(tid), ciudad: E[tid].ciudad }), tpl = pick(rng, EVT.ex[down ? 'down' : 'up']);
+        out.items.push({ k: 'evt', ex: tid, tag: 'Último momento · ' + E[tid].idx, title: ev.title ? fill(ev.title, ctx, rng) : fill(tpl[0], ctx, rng),
+          body: (ev.text ? fill(ev.text, ctx, rng) : fill(tpl[1], ctx, rng)) + ' ' + fill(EVT.ex.re, ctx, rng) });
+      }
+    }
+
     /* 1. titulares de cada bolsa + lectura técnica (La Vela comenta una o dos bolsas por semana) */
     const ids = NC.EX_IDS.filter(id => d.ex[id] && E[id]);
     const ROUTINE = new Set(['rango', 'tend_up', 'tend_down']);
@@ -619,7 +670,7 @@
 
     /* 3. corpos que se movieron */
     const featured = new Set();
-    const cand = Object.keys(d.corps).filter(k => state.corps[k] && state.corps[k].special !== 'trauma')
+    const cand = Object.keys(d.corps).filter(k => state.corps[k] && state.corps[k].special !== 'trauma' && !evCorps.has(k))
       .map(k => ({ k, o: d.corps[k], c: state.corps[k] }))
       .filter(z => !z.c.faction || Math.abs(z.o.r) >= 0.08)
       .map(z => Object.assign(z, { score: Math.abs(z.o.r) + ((z.o.n <= 6 || z.o.n >= 55) ? 0.03 : 0) }))
@@ -673,6 +724,20 @@
     }
     if (movs.length) out.items.push({ k: 'mov', tag: 'Movidas corporativas', title: 'Así reaccionan las corpos', body: movs.join(' ') });
 
+    /* 5b. jugadas de los jugadores: se cuentan sin nombres */
+    const jug = [], nwHooks = [];
+    for (const pl of table.plays || []) {
+      const r = pl.res || {}, id = pl.target;
+      if (!d.ex[id] || !E[id]) continue;
+      const ctx = Object.assign({}, base, { bolsa: conArt(id), nombre: pl.name || 'alguien' });
+      if (r.netwatch) { jug.push(fill(pick(rng, JUG.netwatch), ctx, rng)); nwHooks.push(fill(JUG.gancho, ctx, rng)); }
+      else if (!r.mod) continue;
+      else if (pl.kind === 'hackear') jug.push(fill(pick(rng, JUG.hack), ctx, rng));
+      else if ((r.mod > 0) !== (pl.dir !== 'down')) jug.push(fill(pick(rng, JUG.back), ctx, rng));
+      else jug.push(fill(pick(rng, JUG[r.mod > 0 ? 'up' : 'down']), ctx, rng));
+    }
+    if (jug.length) out.items.push({ k: 'jug', tag: 'Movidas en las sombras', title: 'Alguien mueve los hilos', body: jug.slice(0, 4).join(' ') });
+
     /* 6. impacto en la calle */
     const st = [];
     const m = pick(rng, CALLE_MOOD[mk]);
@@ -702,7 +767,7 @@
     }
     if (f && f.top && state.corps[f.top] && state.corps[f.bot]) hooks.push(fill(GANCHO_FAC, Object.assign({}, base, { ganadora: state.corps[f.top].fname, perdedora: state.corps[f.bot].fname }), rng));
     if (bs.includes('crash')) hooks.push(fill(GANCHO_CRASH, base, rng));
-    out.hooks = hooks.slice(0, 3);
+    out.hooks = nwHooks.concat(hooks).slice(0, 3 + nwHooks.length);
 
     out.outro = fill(pick(rng, OUTRO), base, rng);
     out.sponsor = pick(rng, AUSPICIO);

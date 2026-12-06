@@ -38,7 +38,7 @@
     tab: 'mercado', adminTab: 'semana', asPlayer: false,
     follow: null, sheet: null, tf: { side: 'C', q: 1, err: '' }, accErr: '',
     editAcc: null, corpForm: null, names: {}, timeout: false, err: '',
-    histCorp: null, histAll: false, users: [], loginErr: '', ffN: 4,
+    histCorp: null, histAll: false, users: [], loginErr: '', ffN: 4, table: { events: [] }, plKind: 'mover',
     gran: (() => { try { return localStorage.getItem('ncx-gran') === 'mes' ? 'mes' : 'sem'; } catch (e) { return 'sem'; } })()
   };
   try { S.follow = localStorage.getItem('ncx-follow') || null; } catch (e) { }
@@ -393,11 +393,15 @@
   }
 
   /* ================= vistas ================= */
+  function intelBanner() {
+    const id = myAccId(), a = id && S.accounts[id];
+    return a && a.intel && a.intel.w === S.market.week + 1 && a.intel.text ? '<p class="intel">' + esc(a.intel.text) + '</p>' : '';
+  }
   function viewMercado() {
     const m = S.market, s = lastSum();
     const date = NC.fechaLarga(NC.weekDate(m.start, m.week));
     let h = '<div class="mk-head"><div><h1 class="h1">Semana ' + m.week + ' · ' + esc(date) + '</h1>' +
-      '<p class="sub">Cuatro bolsas que se mueven cada semana. Comprás y vendés a precio de mercado.</p></div>' +
+      '<p class="sub">Cuatro bolsas que se mueven cada semana. Comprás y vendés a precio de mercado.</p>' + intelBanner() + '</div>' +
       '<div class="mk-tools"><span class="status"><span class="dot' + (m.cfg.open ? '' : ' off') + '"></span>' + (m.cfg.open ? 'Mercado abierto' : 'Mercado cerrado por la Mano Negra') + '</span>' + granToggle() + '</div></div>';
     h += '<nav class="ixstrip" aria-label="Índices">' + NC.EX_IDS.map(id => {
       const e = m.ex[id], X = NC.EXCHANGES[id], R = s && s[id] ? s[id].R : 0;
@@ -484,6 +488,7 @@
       h += '</tbody></table></div>';
     }
     h += '</div>';
+    if (own) h += playPanel(id, a);
     if (own) h += '<div class="panel"><h2 class="h3" style="margin-top:0">Alias</h2><form id="f-alias" class="inline"><input type="text" id="al-in" maxlength="32" value="' + esc(a.alias || '') + '" aria-label="Alias"><button class="btn" type="submit">Guardar</button></form></div>';
     else h += '<div class="btns"><button class="btn ghost" data-act="unfollow">Dejar de seguir esta cuenta</button></div>';
     h += logHTML(a);
@@ -607,7 +612,7 @@
     const t = S.adminTab;
     let h = '<h1 class="h1">Panel de la Mano Negra</h1><p class="sub">Vos movés los hilos: tirás la semana, editás lo que haga falta y lo publicás para la mesa.</p>';
     h += '<div class="subtabs" role="group" aria-label="Secciones del panel" style="margin-top:12px">' + [['semana', 'Semana'], ['cuentas', 'Cuentas'], ['corpos', 'Corpos'], ['ajustes', 'Ajustes'], ['reglas', 'Reglas']].map(s => '<button data-act="atab" data-id="' + s[0] + '" aria-pressed="' + (t === s[0]) + '">' + s[1] + '</button>').join('') + '</div>';
-    if (t === 'semana') h += (S.draft ? draftEditor() : genPanel()) + ffPanel();
+    if (t === 'semana') h += tablePanel() + (S.draft ? draftEditor() : genPanel()) + ffPanel();
     else if (t === 'cuentas') h += accountsPanel();
     else if (t === 'corpos') h += corpsPanel();
     else if (t === 'ajustes') h += settingsPanel();
@@ -649,7 +654,7 @@
     h += '<h3 class="h3">Corpos</h3><div class="scroll"><table class="tbl"><thead><tr><th>Corpo</th><th class="r">Tirada</th><th class="r">Variación %</th><th class="r">Precio nuevo</th></tr></thead><tbody>';
     for (const k of m.order) {
       const o = d.corps[k], c = m.corps[k]; if (!o || !c) continue;
-      h += '<tr><td><span class="tk">' + emblem(c, 24) + esc(c.tk) + '</span>' + (o.fac ? ' <span class="pill">facción ' + esc(NC.pct(o.fac)) + '</span>' : '') + (o.riv ? ' <span class="pill">rival ' + esc(NC.pct(o.riv)) + '</span>' : '') + '</td><td class="r">' + o.n + '</td><td class="r"><input class="sm" type="number" step="0.1" data-dc="' + esc(k) + '" value="' + (o.r * 100).toFixed(2) + '" aria-label="Variación de ' + esc(c.tk) + '"></td><td class="r num" id="pr-' + esc(k) + '">' + esc(NC.num2(o.price)) + '</td></tr>';
+      h += '<tr><td><span class="tk">' + emblem(c, 24) + esc(c.tk) + '</span>' + (o.fac ? ' <span class="pill">facción ' + esc(NC.pct(o.fac)) + '</span>' : '') + (o.riv ? ' <span class="pill">rival ' + esc(NC.pct(o.riv)) + '</span>' : '') + (o.evt ? ' <span class="pill mn">evento ' + esc(NC.pct(o.evt)) + '</span>' : '') + '</td><td class="r">' + o.n + '</td><td class="r"><input class="sm" type="number" step="0.1" data-dc="' + esc(k) + '" value="' + (o.r * 100).toFixed(2) + '" aria-label="Variación de ' + esc(c.tk) + '"></td><td class="r num" id="pr-' + esc(k) + '">' + esc(NC.num2(o.price)) + '</td></tr>';
     }
     h += '</tbody></table></div>';
     const nw = d.news || {};
@@ -757,7 +762,10 @@
       '<p><b>Corpos.</b> Cada corpo tira su propio 1d60 (su noticia de la semana) y se mueve según su beta con su bolsa más ese golpe propio; la beta cruzada la ata al promedio de las otras bolsas. Las tres facciones de Arasaka compiten: la que mejor tira le saca valor a la que peor tira. Una tirada extrema de una corpo golpea a un rival.</p>' +
       '<p><b>Trauma Team.</b> Sube un poco en los Bear, algo más en los Bull y solo cae cuando la tirada efectiva de su bolsa es igual o menor al umbral (10 por defecto, configurable en Ajustes). Cuando cae, lo hace a un 40 % de lo que cae su bolsa.</p>' +
       '<p><b>Pisos.</b> Ninguna acción baja de ' + esc(NC.money(NC.MIN_PRICE)) + ' ni ningún índice de ' + NC.MIN_LEVEL + ' punto, y nada pierde más del 95 % en una semana, aunque edites los números a mano.</p>' +
-      '<p><b>Volatilidad.</b> Después de semanas violentas, las siguientes también se mueven más (índice del pánico).</p></section>';
+      '<p><b>Volatilidad.</b> Después de semanas violentas, las siguientes también se mueven más (índice del pánico).</p>' +
+      '<h3 class="h3">La mesa</h3>' +
+      '<p><b>Jugadas.</b> Cada jugador manda una por semana desde «Mi cuenta»: estadística + habilidad + 1d10 + Suerte contra DV 15 (17 contra Arasaka y Militech). Mover una bolsa (FRI + Conocimiento de la calle, Sobornar o Persuasión; EMP + Conversación): éxito ' + sign(2) + ', éxito por 5 o más ' + sign(4) + ', 10 natural ' + sign(6) + '; fallar por 5 o más o sacar 1 la mueve 2 para el otro lado. Hackear (TEC + Electrónica/Tecnología de seguridad): DV +4 y el doble de efecto; si es pifia no mueve nada y aparece Netwatch en el noticiero y en tus ganchos. Leer una bolsa (INT + Negocios) y Auditar una corpo (INT + Contabilidad): con éxito le llega el dato cuando tirás la semana; con pifia, un dato falso. Entre todas, las jugadas mueven una bolsa como mucho ' + NC.PLAY_CAP + ' puntos. Solo cuentan las que aprobás.</p>' +
+      '<p><b>Eventos de la partida.</b> Lo que pasa en la mesa le pega a una corpo (golpe o empujón de más o menos 5, 12 o 25 % en la semana) o a una bolsa entera (5, 10 o 15 puntos al d60). Sale primero en el noticiero como «Último momento». En el titular y el texto podés usar {corp}, {barrio}, {jefe} y {pct}.</p></section>';
   }
 
   function restoreHTML(noBackup) {
@@ -819,15 +827,121 @@
   }
 
   /* ================= acciones de la Mano Negra ================= */
+  /* ================= la mesa: jugadas y eventos ================= */
+  const PLAY_KEYS = ['w', 'kind', 'skill', 'target', 'dir', 'stat', 'lvl', 'd10', 'luck', 'st', 't'];
+  const fullPlay = p => { const o = {}; for (const k of PLAY_KEYS) o[k] = p && p[k] != null ? p[k] : null; return o; };
+  const exName = id => NC.EXCHANGES[id] ? NC.EXCHANGES[id].nombre : id;
+  const targetName = p => {
+    const K = NC.PLAYS[p.kind] || {};
+    if (K.target === 'corp') { const c = S.market.corps[p.target]; return c ? c.short : p.target; }
+    return exName(p.target);
+  };
+  const skillOf = p => { const K = NC.PLAYS[p.kind]; const s = K && K.skills.find(x => x[0] === p.skill); return s ? s[1] + ' + ' + s[2] : ''; };
+  /* Jugadas cargadas para la semana w, con su resultado ya calculado. */
+  function playsFor(w, onlyOk) {
+    const out = [];
+    for (const id of Object.keys(S.accounts)) {
+      const a = S.accounts[id], p = a.play;
+      if (!p || p.w !== w || !NC.PLAYS[p.kind]) continue;
+      if (onlyOk && p.st !== 'ok') continue;
+      out.push({ acc: id, name: accName(id, a), kind: p.kind, skill: p.skill, target: p.target, dir: p.dir, st: p.st, play: p, res: NC.playResult(p, S.market) });
+    }
+    return out;
+  }
+  /* Lo que la mesa le agrega a la tirada de la próxima semana. */
+  function tableOptsFor(m) {
+    const w = m.week + 1;
+    const events = (S.table.events || []).map(e => ({ target: e.target, imp: e.imp, title: e.title || '', text: e.text || '' }));
+    const plays = playsFor(w, true).map(p => ({ acc: p.acc, name: p.name, kind: p.kind, target: p.target, dir: p.dir, res: p.res, play: p.play }));
+    const o = NC.tableOpts(m, events, plays.map(p => p.play));
+    o.table = { events, plays: plays.map(p => ({ acc: p.acc, name: p.name, kind: p.kind, target: p.target, dir: p.dir, res: p.res })) };
+    return o;
+  }
+  /* Manda a cada jugador lo que averiguó (Leer una bolsa / Auditar una corpo) según el borrador. */
+  async function sendIntel(d) {
+    const rng = NC.makeRng(d.newsSeed || 1);
+    for (const p of playsFor(d.week, true)) {
+      const text = NC.playIntel(p.play, p.res, S.market, d, rng);
+      const intel = { w: d.week, text: text || '' };
+      if (text || (S.accounts[p.acc].intel && S.accounts[p.acc].intel.w === d.week)) { try { await dupd('accounts/' + p.acc, { intel }); } catch (e) { } }
+    }
+  }
+  async function clearTable() { try { await dset('gm/table', { events: [] }); } catch (e) { } }
+
+  function playLine(p) {
+    const K = NC.PLAYS[p.kind], r = p.res;
+    let fx = '';
+    if (K.dir) fx = r.netwatch ? 'Netwatch lo detecta' : r.mod ? sign(r.mod) + ' al d60 de ' + exName(p.target) : 'sin efecto';
+    else fx = r.intel === 'false' ? 'le pasan un dato falso' : r.intel ? (r.intel === 'exact' ? 'dato exacto' : 'dato cierto') : 'no averigua nada';
+    return '<b>' + esc(K.nombre) + '</b> · ' + esc(targetName(p)) + (K.dir ? (p.dir === 'down' ? ' ↓' : ' ↑') : '') + '<br><small class="sub">' + esc(skillOf(p)) + ': ' + r.total + ' contra DV ' + r.dv + ' → ' + esc(r.outName) + ', ' + esc(fx) + '</small>';
+  }
+  function tablePanel() {
+    const m = S.market, w = m.week + 1, plays = playsFor(w);
+    let h = '<section class="panel mn"><h2 class="h2">La mesa · semana ' + w + '</h2><p class="sub">Lo que pase en la partida y las jugadas de los jugadores se suman a la tirada.' +
+      (S.draft ? ' <b>Ya tenés un borrador:</b> para que cuente lo que cambies acá, tocá «Volver a tirar».' : '') + '</p>';
+    h += '<h3 class="h3">Jugadas de los jugadores</h3>';
+    if (!plays.length) h += '<p class="hint">Nadie cargó una jugada para esta semana. Los jugadores la cargan desde «Mi cuenta».</p>';
+    else {
+      h += '<ul class="plays">' + plays.map(p => '<li><div><span class="who">' + esc(p.name) + '</span> ' + playLine(p) + '</div><div class="btns">' +
+        (p.st === 'ok' ? '<span class="pill up-p">Aprobada</span><button class="btn sm ghost" data-act="play-no" data-id="' + esc(p.acc) + '">Rechazar</button>'
+          : p.st === 'no' ? '<span class="pill">Rechazada</span><button class="btn sm ghost" data-act="play-ok" data-id="' + esc(p.acc) + '">Aprobar</button>'
+            : '<button class="btn sm red" data-act="play-ok" data-id="' + esc(p.acc) + '">Aprobar</button><button class="btn sm ghost" data-act="play-no" data-id="' + esc(p.acc) + '">Rechazar</button>') +
+        '</div></li>').join('') + '</ul>';
+      const o = NC.tableOpts(m, [], playsFor(w, true).map(p => p.play));
+      const net = NC.EX_IDS.filter(id => o.exMods[id]).map(id => exName(id) + ' ' + sign(o.exMods[id][0].v));
+      h += '<p class="hint">' + (net.length ? 'Las aprobadas suman: ' + esc(net.join(' · ')) + '. ' : '') + 'Entre todas, las jugadas mueven una bolsa como mucho ' + NC.PLAY_CAP + ' puntos por semana.</p>';
+    }
+    h += '<h3 class="h3">Eventos de la partida</h3>';
+    const evs = S.table.events || [];
+    if (evs.length) h += '<ul class="plays">' + evs.map((e, i) => {
+      const [kind, id] = String(e.target).split(':'), lv = NC.EVT_LV[String(e.imp)] || {};
+      const tn = kind === 'corp' ? (m.corps[id] ? m.corps[id].short : id) : 'Toda ' + (/^Bolsa/.test(exName(id)) ? 'la ' : 'el ') + exName(id);
+      return '<li><div><b>' + esc(tn) + '</b> · <span class="' + (Number(e.imp) < 0 ? 'down' : 'up') + '">' + esc(lv.nombre || '') + '</span>' + (e.title ? '<br><small class="sub">' + esc(e.title) + '</small>' : '') + '</div><div class="btns"><button class="btn sm ghost" data-act="evt-del" data-id="' + i + '">Quitar</button></div></li>';
+    }).join('') + '</ul>';
+    h += '<form id="f-evt"><p class="hint">Lo que hicieron los PJ (o les hicieron) y debería pegarle a una corpo o a una bolsa. Sale como «Último momento» en el noticiero.</p><div class="row"><div><label class="f" for="ev-tg">A quién le pega</label><select id="ev-tg" required>' +
+      NC.EX_IDS.map(x => '<optgroup label="' + esc(exName(x)) + '"><option value="ex:' + x + '">Toda ' + (/^Bolsa/.test(exName(x)) ? 'la ' : 'el ') + esc(exName(x)) + '</option>' + corpsOf(x).map(k => '<option value="corp:' + esc(k) + '">' + esc(m.corps[k].short) + '</option>').join('') + '</optgroup>').join('') +
+      '</select></div><div><label class="f" for="ev-imp">Intensidad</label><select id="ev-imp">' + ['-3', '-2', '-1', '1', '2', '3'].map(k => '<option value="' + k + '"' + (k === '-2' ? ' selected' : '') + '>' + NC.EVT_LV[k].nombre + ' (' + (Number(k) < 0 ? 'baja' : 'sube') + ')</option>').join('') + '</select></div></div>' +
+      '<label class="f" for="ev-t">Titular (opcional)</label><input type="text" id="ev-t" maxlength="120" placeholder="Por ejemplo: Volaron el depósito de {corp} en {barrio}">' +
+      '<label class="f" for="ev-x">Qué pasó (opcional)</label><textarea id="ev-x" maxlength="600" placeholder="Si lo dejás vacío, Lola lo cuenta a su manera."></textarea>' +
+      '<div class="btns"><button class="btn" type="submit">Agregar evento</button></div><p class="hint">Una corpo: golpe leve, fuerte o brutal es más o menos 5, 12 o 25 % extra en la semana. Una bolsa entera: 5, 10 o 15 puntos al d60.</p></form>';
+    return h + '</section>';
+  }
+
+  /* ---- jugada del jugador, desde «Mi cuenta» ---- */
+  function playPanel(id, a) {
+    const m = S.market, w = m.week + 1, p = a.play && a.play.w === w ? a.play : null;
+    let h = '<div class="panel"><h2 class="h3" style="margin-top:0">Tu jugada para la semana ' + w + '</h2>';
+    if (a.intel && a.intel.w === w && a.intel.text) h += '<p class="intel">' + esc(a.intel.text) + '</p>';
+    if (p && NC.PLAYS[p.kind]) {
+      const r = NC.playResult(p, m), K = NC.PLAYS[p.kind];
+      h += '<p>' + playLine({ kind: p.kind, target: p.target, dir: p.dir, skill: p.skill, res: r }) + '</p>';
+      h += '<p class="sub">' + (p.st === 'ok' ? 'La Mano Negra la aprobó. ' + (K.dir ? 'Se aplica cuando tire la semana.' : 'El dato te llega acá cuando tire la semana.') : p.st === 'no' ? 'La Mano Negra la rechazó.' : 'Esperando a que la Mano Negra la apruebe.') + '</p>';
+      if (p.st !== 'ok') h += '<div class="btns"><button class="btn sm ghost" data-act="play-del">Retirar jugada</button></div>';
+      return h + '</div>';
+    }
+    const kind = NC.PLAYS[S.plKind] ? S.plKind : 'mover', K = NC.PLAYS[kind];
+    h += '<p class="sub">Tirás en la mesa: estadística + habilidad + 1d10. Cargá los números y la Mano Negra la aprueba. Una jugada por semana.</p>';
+    h += '<form id="f-play"><label class="f" for="pl-kind">Qué querés hacer</label><select id="pl-kind">' + Object.keys(NC.PLAYS).map(k => '<option value="' + k + '"' + (k === kind ? ' selected' : '') + '>' + esc(NC.PLAYS[k].nombre) + '</option>').join('') + '</select>' +
+      '<p class="hint">' + esc(K.desc) + '</p><div class="row"><div><label class="f" for="pl-skill">Habilidad</label><select id="pl-skill">' + K.skills.map(s => '<option value="' + s[0] + '">' + esc(s[1] + ' + ' + s[2]) + '</option>').join('') + '</select></div>' +
+      '<div><label class="f" for="pl-tg">' + (K.target === 'corp' ? 'Corpo' : 'Bolsa') + '</label><select id="pl-tg">' + (K.target === 'corp' ? m.order.filter(k => m.corps[k] && !m.corps[k].off).map(k => '<option value="' + esc(k) + '">' + esc(m.corps[k].short) + '</option>') : NC.EX_IDS.map(x => '<option value="' + x + '">' + esc(exName(x)) + '</option>')).join('') + '</select></div></div>' +
+      (K.dir ? '<fieldset class="seg-f"><legend>Para dónde</legend><label class="chk"><input type="radio" name="pl-dir" value="up" checked> Que suba</label><label class="chk"><input type="radio" name="pl-dir" value="down"> Que baje</label></fieldset>' : '') +
+      '<div class="row4"><div><label class="f" for="pl-stat">Estadística</label><input type="number" id="pl-stat" min="1" max="10" required inputmode="numeric"></div><div><label class="f" for="pl-lvl">Habilidad</label><input type="number" id="pl-lvl" min="0" max="10" required inputmode="numeric"></div>' +
+      '<div><label class="f" for="pl-d10">Tu 1d10</label><input type="number" id="pl-d10" min="1" max="10" required inputmode="numeric"></div><div><label class="f" for="pl-luck">Suerte gastada</label><input type="number" id="pl-luck" min="0" max="10" value="0" inputmode="numeric"></div></div>' +
+      '<p class="hint">Dificultad: 15, o 17 contra Arasaka y Militech' + (K.dvPlus ? ', más ' + K.dvPlus + ' por hackear' : '') + '. Un 10 en el dado es crítico y un 1 es pifia.</p>' +
+      '<div class="btns"><button class="btn red" type="submit">Mandar jugada</button></div></form>';
+    return h + '</div>';
+  }
+
   function weekDocOf(d, undo) {
     const ex = {};
     for (const id of NC.EX_IDS) { const x = d.ex[id]; ex[id] = { n: x.n, mods: x.mods, tot: x.tot, e: x.e, b: x.b, int: x.int, ev: x.ev, from: x.from, to: x.to, pw: x.pw, R: x.R, prev: x.prev, level: x.level, pend: x.pend, pendWhy: x.pendWhy }; }
     const corps = {};
-    for (const k in d.corps) { const o = d.corps[k]; corps[k] = { n: o.n, r: o.r, prev: o.prev, price: o.price, fac: o.fac || 0, riv: o.riv || 0 }; }
-    return { n: d.week, date: d.date, ex, corps, faction: d.faction || null, links: d.links || [], news: d.news, edited: !!d.edited, undo, pub: Date.now() };
+    for (const k in d.corps) { const o = d.corps[k]; corps[k] = { n: o.n, r: o.r, prev: o.prev, price: o.price, fac: o.fac || 0, riv: o.riv || 0, evt: o.evt || 0 }; }
+    return { n: d.week, date: d.date, ex, corps, faction: d.faction || null, links: d.links || [], table: d.table || null, news: d.news, edited: !!d.edited, undo, pub: Date.now() };
   }
   function buildDraft(m, opts) {
     const d = NC.simulateWeek(m, opts || {});
+    d.table = (opts && opts.table) || null;
     const nw = NC.News.compose(m, d);
     d.hooks = nw.hooks; delete nw.hooks; d.news = nw;
     return d;
@@ -892,7 +1006,7 @@
         for (const id of Object.keys(S.accounts)) vh[id] = (S.accounts[id].vh || []).slice();
         for (let i = 0; i < n; i++) {
           if (i % 4 === 0) { step('Simulando la semana ' + (m.week + i + 1) + ' (' + (i + 1) + ' de ' + n + ')'); await nextFrame(); }
-          const d = buildDraft(st, { rng }), r = NC.applyDraft(st, d);
+          const d = buildDraft(st, Object.assign({ rng }, i === 0 ? tableOptsFor(st) : {})), r = NC.applyDraft(st, d);
           ops.push({ op: 'set', path: 'weeks/' + wid(d.week), data: weekDocOf(d, r.undo) });
           ops.push({ op: 'set', path: 'gm/' + wid(d.week), data: { n: d.week, hooks: d.hooks || [] } });
           for (const id in vh) vh[id] = vh[id].filter(v => v[0] !== d.week).concat([[d.week, NC.totalValue(S.accounts[id], r.state)]]);
@@ -903,6 +1017,7 @@
         for (const id in vh) ops.push({ op: 'update', path: 'accounts/' + id, data: { vh: vh[id].slice(-260) } });
         step('Guardando ' + ops.length + ' documentos…');
         await writeOps(ops, prog('Guardando'));
+        await clearTable();
         S.draft = null; S.draftDirty = false; S.market = normalizeMarket(st); selectWeek(st.week);
         toast('Listo: la bolsa avanzó a la semana ' + st.week + '.');
       } catch (e) { toast(errMsg(e)); }
@@ -916,11 +1031,11 @@
       if (f >= 1 && f <= 60) force[id] = Math.round(f);
       if (isFinite(x) && x) extra[id] = Math.max(-20, Math.min(20, Math.round(x)));
     }
-    await saveNewDraft(buildDraft(m, { force, extra }));
+    await saveNewDraft(buildDraft(m, Object.assign({ force, extra }, tableOptsFor(m))));
   }
   async function saveNewDraft(d) {
     await busy('Guardando el borrador…', async () => {
-      try { S.draft = d; S.draftDirty = false; await dset('gm/draft', clone(d)); } catch (e) { toast(errMsg(e)); }
+      try { S.draft = d; S.draftDirty = false; await dset('gm/draft', clone(d)); step('Pasando datos a los jugadores…'); await sendIntel(d); } catch (e) { toast(errMsg(e)); }
     }, true);
     render();
   }
@@ -996,6 +1111,7 @@
           try { await dupd('accounts/' + id, { vh }); } catch (e) { }
         }
         await ddel('gm/draft');
+        await clearTable();
         S.draft = null; S.draftDirty = false;
         S.market = normalizeMarket(r.state);
         selectWeek(d.week);
@@ -1265,6 +1381,22 @@
     if (b.tagName === 'BUTTON' && b.type !== 'submit') ev.preventDefault();
     try {
       switch (act) {
+        case 'play-ok': case 'play-no': {
+          const a = S.accounts[id]; if (!a || !a.play) break;
+          const p = fullPlay(Object.assign({}, a.play, { st: act === 'play-ok' ? 'ok' : 'no' }));
+          await busy(act === 'play-ok' ? 'Aprobando la jugada…' : 'Rechazando la jugada…', () => dupd('accounts/' + id, { play: p }), true);
+          break;
+        }
+        case 'play-del': {
+          const aId = myAccId(); if (!aId) break;
+          await busy('Retirando la jugada…', () => dupd('accounts/' + aId, { play: fullPlay({ w: -1 }) }), true);
+          break;
+        }
+        case 'evt-del': {
+          const evs = (S.table.events || []).slice(); evs.splice(Number(id), 1);
+          await busy('Quitando el evento…', () => dset('gm/table', { events: evs }), true);
+          S.table = { events: evs }; render(); break;
+        }
         case 'pw-toggle': {
           const inp = $('#lg-p'); if (!inp) break;
           const show = inp.type === 'password';
@@ -1307,7 +1439,7 @@
         case 'gen': await busy('Tirando 1d60…', generate, true); break;
         case 'draft-regen': if (await ask({ title: 'Reescribir el noticiero', text: 'Se rearman los textos con los números actuales del borrador. Se pierden los cambios de texto que hiciste a mano.', ok: 'Reescribir' })) { NC.recalc(S.market, S.draft); const nw = NC.News.compose(S.market, S.draft); S.draft.hooks = nw.hooks; delete nw.hooks; S.draft.news = nw; S.draft.numsEdited = false; draftChanged(); render(); } break;
         case 'draft-newtext': if (await ask({ title: 'Otra versión de los textos', text: 'Se sortean titulares nuevos con los mismos números. Se pierden los cambios de texto que hiciste a mano.', ok: 'Sortear de nuevo' })) { S.draft.newsSeed = Math.floor(Math.random() * 4294967296); NC.recalc(S.market, S.draft); const nw = NC.News.compose(S.market, S.draft); S.draft.hooks = nw.hooks; delete nw.hooks; S.draft.news = nw; S.draft.numsEdited = false; draftChanged(); render(); } break;
-        case 'draft-reroll': if (await ask({ title: 'Volver a tirar', text: 'Se descarta este borrador y se tira de nuevo el 1d60 de las cuatro bolsas.', ok: 'Tirar de nuevo' })) await saveNewDraft(buildDraft(S.market, {})); break;
+        case 'draft-reroll': if (await ask({ title: 'Volver a tirar', text: 'Se descarta este borrador y se tira de nuevo el 1d60 de las cuatro bolsas.', ok: 'Tirar de nuevo' })) await saveNewDraft(buildDraft(S.market, tableOptsFor(S.market))); break;
         case 'draft-discard': if (await ask({ title: 'Descartar el borrador', text: 'Se borra la tirada de esta semana sin publicarla.', ok: 'Descartar', danger: true })) { clearTimeout(draftT); S.draft = null; S.draftDirty = false; await busy('Descartando el borrador…', () => ddel('gm/draft'), true); render(); } break;
         case 'publish': await publish(); break;
         case 'undo': await undoLast(); break;
@@ -1351,6 +1483,7 @@
     if (el.matches('select[data-dx]')) onDraftInput(el);
     else if (el.id === 'wk-sel') { selectWeek(Number(el.value)); el.blur(); render(); }
     else if (el.id === 'hc-sel') { S.histCorp = el.value; el.blur(); render(); }
+    else if (el.id === 'pl-kind') { S.plKind = el.value; render(); const k = $('#pl-kind'); if (k) k.focus(); }
     else if (el.id === 'follow-sel' && el.value) { S.follow = el.value; try { localStorage.setItem('ncx-follow', el.value); } catch (e) { } el.blur(); render(); }
     else if (el.id === 'cf-img') { keepCorpForm(); handleImage(el.files && el.files[0]); }
     else if (el.id === 'rs-file') { const f = el.files && el.files[0]; el.value = ''; restoreBackup(f); }
@@ -1359,6 +1492,23 @@
     ev.preventDefault();
     const f = ev.target;
     try {
+      if (f.id === 'f-play') {
+        const aId = myAccId(); if (!aId) return;
+        const num = (sel, lo, hi) => { const v = Math.round(parseNum($(sel).value)); return isFinite(v) ? Math.max(lo, Math.min(hi, v)) : lo; };
+        const dirEl = document.querySelector('input[name=pl-dir]:checked');
+        const p = fullPlay({ w: S.market.week + 1, kind: $('#pl-kind').value, skill: $('#pl-skill').value, target: $('#pl-tg').value, dir: dirEl ? dirEl.value : null,
+          stat: num('#pl-stat', 1, 10), lvl: num('#pl-lvl', 0, 10), d10: num('#pl-d10', 1, 10), luck: num('#pl-luck', 0, 10), st: 'pend', t: Date.now() });
+        await busy('Mandando la jugada…', () => dupd('accounts/' + aId, { play: p }), true);
+        toast('Jugada enviada. Ahora la tiene que aprobar la Mano Negra.');
+        render(); return;
+      }
+      if (f.id === 'f-evt') {
+        const imp = Number($('#ev-imp').value);
+        const ev = { target: $('#ev-tg').value, imp, title: ($('#ev-t').value || '').trim().slice(0, 120), text: ($('#ev-x').value || '').trim().slice(0, 600) };
+        const evs = (S.table.events || []).concat([ev]);
+        await busy('Guardando el evento…', () => dset('gm/table', { events: evs }), true);
+        S.table = { events: evs }; toast('Evento cargado para la semana ' + (S.market.week + 1) + '.'); render(); return;
+      }
       if (f.id === 'f-login') {
         if (S.busy) return;
         const u = $('#lg-u') ? $('#lg-u').value : '', p = $('#lg-p') ? $('#lg-p').value : '';
@@ -1467,6 +1617,11 @@
       const a = {}; for (const d of snap.docs) a[d.id] = d.data();
       S.accounts = a; S.aLoaded = true; resolveNames(); scheduleRender();
     }, () => { S.aLoaded = true; scheduleRender(); });
+    if (S.me.owner) db.doc('gm/table').onSnapshot(snap => {
+      const t = snap.exists ? snap.data() : {};
+      S.table = { events: Array.isArray(t.events) ? t.events : [] };
+      scheduleRender();
+    }, () => { });
     if (S.me.owner) db.doc('gm/draft').onSnapshot(snap => {
       if (!S.draftDirty && !S.busy) S.draft = snap.exists ? clone(snap.data()) : null;
       scheduleRender();

@@ -31,11 +31,11 @@
 
   /* ---------------- bandas del 1d60 ---------------- */
   const BANDS = {
-    crash: { id: 'crash', lo: 1, hi: 10, nombre: 'Bear market duro', corto: 'Bear duro' },
-    bear: { id: 'bear', lo: 11, hi: 20, nombre: 'Bear market', corto: 'Bear' },
-    lat: { id: 'lat', lo: 21, hi: 40, nombre: 'Lateral', corto: 'Lateral' },
-    bull: { id: 'bull', lo: 41, hi: 50, nombre: 'Bull market', corto: 'Bull' },
-    euf: { id: 'euf', lo: 51, hi: 60, nombre: 'Bull market duro', corto: 'Bull duro' }
+    crash: { id: 'crash', lo: 1, hi: 10, nombre: 'Bear market duro', corto: 'Bear duro', lectura: 'en picada' },
+    bear: { id: 'bear', lo: 11, hi: 20, nombre: 'Bear market', corto: 'Bear', lectura: 'bajista' },
+    lat: { id: 'lat', lo: 21, hi: 40, nombre: 'Lateral', corto: 'Lateral', lectura: 'de costado, sin rumbo claro' },
+    bull: { id: 'bull', lo: 41, hi: 50, nombre: 'Bull market', corto: 'Bull', lectura: 'alcista' },
+    euf: { id: 'euf', lo: 51, hi: 60, nombre: 'Bull market duro', corto: 'Bull duro', lectura: 'en euforia' }
   };
   const band = e => e <= 10 ? 'crash' : e <= 20 ? 'bear' : e <= 40 ? 'lat' : e <= 50 ? 'bull' : 'euf';
   function intensity(e) {
@@ -404,6 +404,7 @@
       if (s.pend) mods.push({ k: 'arrastre', label: s.pendWhy || 'Arrastre de la semana anterior', v: s.pend });
       const gm = opts.extra && Number(opts.extra[id]);
       if (gm) mods.push({ k: 'mano', label: 'Mano Negra', v: Math.round(gm) });
+      for (const xm of (opts.exMods && opts.exMods[id]) || []) if (xm && xm.v) mods.push({ k: xm.k || 'mesa', label: xm.label || 'Mesa', v: Math.round(xm.v) });
       const tot = mods.reduce((a, m) => a + m.v, 0);
       const e = n === 1 ? 1 : n === 60 ? 60 : clamp(n + tot, 2, 59);
       const st = stepPhase(s, n, e);
@@ -422,26 +423,30 @@
       const c = state.corps[id];
       const f = opts.forceCorp && Number(opts.forceCorp[id]);
       const n = (f >= 1 && f <= 60) ? Math.round(f) : d60(rng);
+      /* eventos de la partida: un golpe directo sobre el rendimiento, para que lo que pasó en la mesa se note sí o sí */
+      const cmods = ((opts.corpMods && opts.corpMods[id]) || []).filter(x => x && x.v).map(x => ({ k: x.k || 'evento', label: x.label || 'Evento', v: Number(x.v) }));
+      const evr = cmods.reduce((a, x) => a + x.v, 0), ce = n;
       const X = ex[c.ex] || ex.ARA, Y = crossR(ex, ex[c.ex] ? c.ex : 'ARA');
       let mkt = (c.beta == null ? 1 : c.beta) * X.R + (c.xb || 0) * Y;
-      let idio = (c.idio == null ? 0.07 : c.idio) * corpShock(n) + (rng() * 2 - 1) * 0.003;
+      let idio = (c.idio == null ? 0.07 : c.idio) * corpShock(ce) + (rng() * 2 - 1) * 0.003 + evr;
       let r, why;
       if (c.special === 'trauma') {
-        r = trauma(X.e, X.R, n, cfg.ttT == null ? 10 : Number(cfg.ttT));
+        r = trauma(X.e, X.R, ce, cfg.ttT == null ? 10 : Number(cfg.ttT)) + evr;
         why = 'trauma'; mkt = r; idio = 0;
       } else {
         r = mkt + idio;
         why = Math.abs(idio) > Math.abs(mkt) ? 'corp' : 'mkt';
       }
-      corps[id] = { n, b: band(n), mkt, idio, r, why, fac: 0, riv: 0 };
+      corps[id] = { n, e: ce, b: band(ce), mkt, idio, r, why, fac: 0, riv: 0 };
+      if (cmods.length) { corps[id].mods = cmods; corps[id].evt = evr; }
     }
     /* lucha de facciones */
     let faction = null;
     const fac = list.filter(id => state.corps[id].faction);
     if (fac.length >= 2) {
-      const sorted = fac.slice().sort((a, b) => corps[b].n - corps[a].n);
+      const sorted = fac.slice().sort((a, b) => corps[b].e - corps[a].e);
       const top = sorted[0], bot = sorted[sorted.length - 1];
-      const spread = corps[top].n - corps[bot].n;
+      const spread = corps[top].e - corps[bot].e;
       if (spread >= 8) {
         const fb = 0.01 + 0.03 * spread / 59;
         corps[top].r += fb; corps[top].fac = fb;
@@ -453,7 +458,7 @@
     const links = [];
     for (const id of list) {
       const o = corps[id], c = state.corps[id];
-      if (!(o.n <= 5 || o.n >= 56) || c.special === 'trauma') continue;
+      if (!(o.e <= 5 || o.e >= 56) || c.special === 'trauma') continue;
       const rivs = (c.riv || []).filter(k => corps[k] && k !== id && state.corps[k].special !== 'trauma');
       if (!rivs.length) continue;
       const rv = pick(rng, rivs);
@@ -611,7 +616,87 @@
   };
   const pctAbs = (r, digits) => Math.abs((Number(r) || 0) * 100).toFixed(digits == null ? 1 : digits).replace('.', ',') + ' %';
 
+  /* ---------------- la mesa: jugadas de los jugadores y eventos de la partida ---------------- */
+  /* Tirada de Cyberpunk RED: ESTADÍSTICA + Habilidad + 1d10 (+ Suerte) contra una dificultad (DV). */
+  const PLAYS = {
+    mover: { nombre: 'Mover una bolsa', desc: 'Plantar rumores, sobornar analistas o convencer a un periodista para empujar una bolsa.', target: 'ex', dir: true,
+      skills: [['calle', 'FRI', 'Conocimiento de la calle'], ['sobornar', 'FRI', 'Sobornar'], ['persuasion', 'FRI', 'Persuasión'], ['conversacion', 'EMP', 'Conversación']] },
+    hackear: { nombre: 'Hackear una bolsa', desc: 'Meterse en los servidores y tocar los números. Más difícil, el doble de efecto, y si sale muy mal aparece Netwatch.', target: 'ex', dir: true, dvPlus: 4, mult: 2,
+      skills: [['electronica', 'TEC', 'Electrónica/Tecnología de seguridad']] },
+    leer: { nombre: 'Leer una bolsa', desc: 'Leer el mercado para saber cómo viene la semana que viene en una bolsa.', target: 'ex',
+      skills: [['negocios', 'INT', 'Negocios']] },
+    auditar: { nombre: 'Auditar una corpo', desc: 'Revisar los libros de una corpo para saber si sube o baja la semana que viene.', target: 'corp',
+      skills: [['contabilidad', 'INT', 'Contabilidad']] }
+  };
+  const PLAY_OUT = { crit: 'Crítico', big: 'Éxito amplio', ok: 'Éxito', fail: 'Fallo', bad: 'Pifia' };
+  const PLAY_CAP = 8;             // tope de lo que las jugadas mueven una bolsa por semana, sumadas
+  const EVT_LV = {                // intensidad de los eventos de la partida
+    '-3': { nombre: 'Golpe brutal', ex: -15, corp: -0.25 }, '-2': { nombre: 'Golpe fuerte', ex: -10, corp: -0.12 }, '-1': { nombre: 'Golpe leve', ex: -5, corp: -0.05 },
+    '1': { nombre: 'Empujón leve', ex: 5, corp: 0.05 }, '2': { nombre: 'Empujón fuerte', ex: 10, corp: 0.12 }, '3': { nombre: 'Empujón brutal', ex: 15, corp: 0.25 }
+  };
+  function playDV(p, state) {
+    const K = PLAYS[p.kind] || {};
+    let dv = 15;
+    if (K.target === 'ex' && (p.target === 'ARA' || p.target === 'MIL')) dv = 17;   // a los gigantes cuesta más moverlos
+    return dv + (K.dvPlus || 0);
+  }
+  function playResult(p, state) {
+    const K = PLAYS[p && p.kind]; if (!K) return null;
+    const d10 = clamp(Math.round(Number(p.d10) || 0), 1, 10);
+    const total = (Math.round(Number(p.stat) || 0)) + (Math.round(Number(p.lvl) || 0)) + d10 + Math.max(0, Math.round(Number(p.luck) || 0));
+    const dv = playDV(p, state), margin = total - dv;
+    const out = d10 === 1 || margin <= -5 ? 'bad' : d10 === 10 ? 'crit' : margin >= 5 ? 'big' : margin >= 0 ? 'ok' : 'fail';
+    const res = { total, dv, margin, out, outName: PLAY_OUT[out], mod: 0, intel: null, netwatch: false };
+    if (K.dir) {
+      const base = { crit: 6, big: 4, ok: 2, fail: 0, bad: p.kind === 'hackear' ? 0 : -2 }[out] * (out === 'bad' ? 1 : (K.mult || 1));
+      res.mod = base * (p.dir === 'down' ? -1 : 1);
+      res.netwatch = p.kind === 'hackear' && out === 'bad';
+    } else res.intel = out === 'bad' ? 'false' : out === 'fail' ? null : out === 'crit' ? 'exact' : 'true';
+    return res;
+  }
+  /* Junta eventos y jugadas aprobadas en modificadores para simulateWeek. */
+  function tableOpts(state, events, plays) {
+    const exMods = {}, corpMods = {}, sum = {};
+    for (const p of plays || []) {
+      const r = playResult(p, state);
+      if (!r || !r.mod || !state.ex[p.target]) continue;
+      sum[p.target] = (sum[p.target] || 0) + r.mod;
+    }
+    for (const id in sum) {
+      const v = clamp(sum[id], -PLAY_CAP, PLAY_CAP);
+      if (v) (exMods[id] = exMods[id] || []).push({ k: 'jugadas', label: 'Jugadas de la mesa', v });
+    }
+    for (const e of events || []) {
+      const lv = EVT_LV[String(e.imp)]; if (!lv) continue;
+      const [kind, id] = String(e.target || '').split(':');
+      const label = 'Evento: ' + lv.nombre;
+      if (kind === 'ex' && state.ex[id]) (exMods[id] = exMods[id] || []).push({ k: 'evento', label, v: lv.ex });
+      else if (kind === 'corp' && state.corps[id]) (corpMods[id] = corpMods[id] || []).push({ k: 'evento', label, v: lv.corp });
+    }
+    return { exMods, corpMods };
+  }
+  /* Qué le dice la fuente al jugador, a partir del borrador de la semana. */
+  function playIntel(p, res, state, d, rng) {
+    if (!res || !res.intel) return null;
+    rng = rng || Math.random;
+    if (p.kind === 'leer') {
+      const x = d.ex[p.target]; if (!x) return null;
+      const name = EXCHANGES[p.target].nombre;
+      let b = x.b;
+      if (res.intel === 'false') { const o = Object.keys(BANDS).filter(k => k !== b); b = o[Math.floor(rng() * o.length)]; }
+      return 'Tu fuente dice que la ' + name + ' viene ' + BANDS[b].lectura + (res.intel === 'exact' ? ', y te pasa el número exacto: la tirada efectiva va a ser ' + x.e + '.' : '.');
+    }
+    if (p.kind === 'auditar') {
+      const o = d.corps[p.target], c = state.corps[p.target]; if (!o || !c) return null;
+      let up = o.r >= 0;
+      if (res.intel === 'false') up = !up;
+      return 'Los libros de ' + (c.short || c.name) + ' dicen que la semana que viene ' + (up ? 'sube' : 'baja') + (res.intel === 'exact' ? ', más o menos un ' + pctAbs(Math.round(Math.abs(o.r) * 50) / 50 || 0.01) + '.' : '.');
+    }
+    return null;
+  }
+
   Object.assign(NC, {
+    PLAYS, PLAY_OUT, PLAY_CAP, EVT_LV, playDV, playResult, tableOpts, playIntel,
     makeRng, d60, pick, clamp, round2, clone,
     TUNE, BANDS, band, intensity, baseReturn, corpShock,
     PHASES, EVENTS, phaseMod, stepPhase, contagion, nextVol, vixOf,
