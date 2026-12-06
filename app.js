@@ -308,6 +308,19 @@
     const z = series(weeks, h, all, null);
     return { x: z.x, xl: z.xl, series: [{ v: z.v, area: true, ud: true }], fmt: v2 => v2 >= 1000 ? NC.num0(v2) : NC.num2(v2), label: 'Precio de ' + c.short + ' ' + granWord() };
   }
+  /* Historial de valor limpio: ordenado por semana, sin repetidos y sin semanas que «todavía no pasaron»
+     (pueden quedar de un mercado anterior al reinicio). */
+  function cleanVh(vh, week) {
+    let by = {}, prev = -Infinity;
+    for (const v of vh || []) {
+      if (!Array.isArray(v) || !isFinite(v[0]) || !isFinite(v[1])) continue;
+      if (v[0] < prev) by = {};          // la semana volvió para atrás: hubo un reinicio, lo anterior es de otro mercado
+      prev = v[0];
+      if (v[0] <= week) by[v[0]] = v[1];
+    }
+    return Object.keys(by).map(Number).sort((a, b) => a - b).map(w => [w, by[w]]);
+  }
+  const vhOf = a => cleanVh(a && a.vh, S.market ? S.market.week : Infinity);
   function accSpec(vh) {
     const z = series(vh.map(v => v[0]), vh.map(v => v[1]), true, null);
     return { x: z.x, xl: z.xl, series: [{ v: z.v, area: true, ud: true }], fmt: NC.num0, label: 'Valor de la cuenta ' + granWord() };
@@ -537,7 +550,7 @@
   function rankTitles(ids, m) {
     const t = {}; ids.forEach(id => { t[id] = []; });
     if (ids.length < 2) return t;
-    const wkr = id => { const vh = S.accounts[id].vh || []; return vh.length > 1 && vh[vh.length - 2][1] ? vh[vh.length - 1][1] / vh[vh.length - 2][1] - 1 : 0; };
+    const wkr = id => { const vh = vhOf(S.accounts[id]); return vh.length > 1 && vh[vh.length - 2][1] ? vh[vh.length - 1][1] / vh[vh.length - 2][1] - 1 : 0; };
     t[ids[0]].push('Lobo de Charter Hill');
     t[ids[ids.length - 1]].push('Fundido de Heywood');
     const byWk = ids.slice().sort((a, b) => wkr(b) - wkr(a));
@@ -629,7 +642,7 @@
     let basis = 0;
     for (const k in a.pos || {}) if (a.pos[k] && a.pos[k].q > 0 && m.corps[k]) basis += a.pos[k].c || 0;
     const pl = hv - basis;
-    const vh = a.vh || [];
+    const vh = vhOf(a);
     const wk = vh.length > 1 && vh[vh.length - 2][1] ? vh[vh.length - 1][1] / vh[vh.length - 2][1] - 1 : 0;
     let h = '<h1 class="h1">' + esc(accName(id, a)) + '</h1><p class="sub">' + (own ? 'Tu cuenta de inversor.' : 'Cuenta manual que seguís desde este navegador. La Mano Negra opera por vos.') + '</p>';
     h += '<div class="kpis"><div class="kpi main"><small>Valor total</small><b class="num">' + esc(NC.money(tot)) + '</b></div>' +
@@ -717,7 +730,7 @@
     const titles = rankTitles(ids, m);
     h += '<div class="panel" style="margin-top:12px"><div class="scroll"><table class="tbl stack"><thead><tr><th>#</th><th>Inversor</th><th class="r">Valor total</th><th class="r">Ed líquido</th><th class="r">En acciones</th><th class="r">Última semana</th></tr></thead><tbody>';
     ids.forEach((id, i) => {
-      const a = S.accounts[id], tot = NC.totalValue(a, m), vh = a.vh || [];
+      const a = S.accounts[id], tot = NC.totalValue(a, m), vh = vhOf(a);
       const wk = vh.length > 1 && vh[vh.length - 2][1] ? vh[vh.length - 1][1] / vh[vh.length - 2][1] - 1 : 0;
       const real = a.owner && S.names[a.owner];
       h += '<tr' + (id === myAccId() ? ' class="me"' : '') + '><td data-l="Puesto">' + (i + 1) + '</td><td data-l="Inversor"><div class="inv"><b>' + esc(accName(id, a)) + '</b>' + (real && real !== a.alias ? ' <small class="sub">' + esc(real) + '</small>' : '') + (!a.owner ? ' <span class="pill">manual</span>' : '') + (titles[id].length ? '<span class="titles">' + titles[id].map(x => '<span class="pill title">' + esc(x) + '</span>').join('') + '</span>' : '') + '</div></td><td class="r num" data-l="Valor total"><b>' + esc(NC.money(tot)) + '</b></td><td class="r num" data-l="Ed líquido">' + esc(NC.money(a.ed)) + '</td><td class="r num" data-l="En acciones">' + esc(NC.money(NC.holdingsValue(a, m))) + '</td><td class="r ' + cls(wk) + '" data-l="Última semana">' + esc(NC.pct(wk)) + '</td></tr>';
@@ -1083,7 +1096,7 @@
       const a = S.accounts[id], tot = Math.max(1, NC.totalValue(a, m)), by = {};
       for (const l of a.log || []) if (l.w === m.week && (l.k === 'C' || l.k === 'V') && !l.by && !l.auto && m.corps[l.id]) { const key = l.k + l.id; by[key] = by[key] || { side: l.k, corp: m.corps[l.id].short, ed: 0 }; by[key].ed += Math.abs(l.ed || 0); }
       for (const k in by) if (by[k].ed >= 1000 || by[k].ed >= 0.25 * tot) whales.push(by[k]);
-      const vh = a.vh || [];
+      const vh = vhOf(a);
       if (vh.length > 1 && vh[vh.length - 2][1] > 0 && vh[vh.length - 1][0] === m.week) wk.push({ name: accName(id, a), r: vh[vh.length - 1][1] / vh[vh.length - 2][1] - 1 });
     }
     whales.sort((x, y) => y.ed - x.ed);
@@ -1105,7 +1118,7 @@
     const out = {}, hit = [];
     for (const id of Object.keys(accs)) {
       const z = NC.settleAccount(accs[id], st, d);
-      z.a.vh = (z.a.vh || []).filter(v => v[0] !== d.week).concat([[d.week, NC.totalValue(z.a, st)]]).slice(-260);
+      z.a.vh = cleanVh(z.a.vh, d.week - 1).concat([[d.week, NC.totalValue(z.a, st)]]).slice(-260);
       out[id] = z.a;
       if (z.notes.some(x => x.k === 'margin')) hit.push(accName(id, accs[id]));
     }
