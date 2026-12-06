@@ -393,6 +393,98 @@
   }
 
   /* ================= vistas ================= */
+  /* ---- noticiero en voz alta (usa la voz del celular, no pide micrófono) ---- */
+  const TTS = { on: false };
+  const canSpeak = () => typeof window.speechSynthesis !== 'undefined' && typeof window.SpeechSynthesisUtterance !== 'undefined';
+  function pickVoice() {
+    const vs = speechSynthesis.getVoices() || [];
+    return vs.find(v => /^es[-_]AR/i.test(v.lang)) || vs.find(v => /^es[-_](419|US|MX|CO|CL|UY)/i.test(v.lang)) || vs.find(v => /^es/i.test(v.lang)) || null;
+  }
+  function stopTTS() { if (TTS.on && canSpeak()) speechSynthesis.cancel(); TTS.on = false; }
+  function speakNews() {
+    if (!canSpeak()) return;
+    if (TTS.on) { stopTTS(); render(); return; }
+    const d = S.weekDoc, nw = d && d.news; if (!nw) return;
+    const clean = t => String(t || '').replace(/−/g, '-').replace(/ · /g, '. ').replace(/«|»/g, '').trim();
+    const parts = [nw.intro].concat((nw.items || []).map(it => clean(it.title) + '. ' + clean(it.body)));
+    if ((nw.street || []).length) parts.push('Impacto en la calle, con ' + NC.News.CRONISTA + '. ' + nw.street.map(s => clean(s.text)).join(' '));
+    parts.push(nw.outro, nw.sponsor);
+    const v = pickVoice();
+    speechSynthesis.cancel();
+    const list = parts.map(clean).filter(Boolean);
+    list.forEach((t, i) => {
+      const u = new SpeechSynthesisUtterance(t);
+      u.lang = v ? v.lang : 'es-AR'; if (v) u.voice = v; u.rate = 1.02;
+      if (i === list.length - 1) u.onend = () => { TTS.on = false; if (S.tab === 'noticiero') render(); };
+      speechSynthesis.speak(u);
+    });
+    TTS.on = true; render();
+  }
+
+  /* ---- modo tele: pantalla completa para la tele o el proyector ---- */
+  let teleT = null, wake = null;
+  function teleTick() {
+    clearInterval(teleT); teleT = null;
+    if (S.tab !== 'tele') { if (wake) { try { wake.release(); } catch (e) { } wake = null; } return; }
+    teleT = setInterval(() => { if (S.tab !== 'tele') return teleTick(); S.teleI = (S.teleI || 0) + 1; const el = $('#tele-news'); if (el) el.outerHTML = teleNews(); }, 12000);
+    if (!wake && navigator.wakeLock) navigator.wakeLock.request('screen').then(w => { wake = w; }).catch(() => { });
+  }
+  function teleNews() {
+    const d = S.weekDoc, nw = d && d.n === S.market.week ? d.news : null;
+    if (!nw) return '<section id="tele-news" class="tele-news"><p class="sub">Sintonizando N54…</p></section>';
+    const slides = [{ tag: 'N54 · Bolsa al Rojo Vivo', title: 'Con ' + NC.News.ANCLA, body: nw.intro }].concat((nw.items || []).map(it => ({ tag: it.tag, title: it.title, body: it.body })));
+    const s = slides[(S.teleI || 0) % slides.length];
+    return '<section id="tele-news" class="tele-news"><div class="tag">' + esc(s.tag) + '</div><h2>' + esc(s.title) + '</h2><p>' + esc(s.body) + '</p><small class="sub">' + (((S.teleI || 0) % slides.length) + 1) + ' de ' + slides.length + '</small></section>';
+  }
+  function viewTele() {
+    const m = S.market, s = lastSum();
+    if (S.weekN !== m.week) selectWeek(m.week);
+    let h = '<div class="tele-top"><div><b>Bolsa de Night City</b><span>Semana ' + m.week + ' · ' + esc(NC.fechaLarga(NC.weekDate(m.start, m.week))) + '</span></div><a class="btn sm ghost" href="#mercado">Salir</a></div>';
+    h += '<div class="tele-ix">' + NC.EX_IDS.map(id => { const e = m.ex[id], X = NC.EXCHANGES[id], R = s && s[id] ? s[id].R : 0; return '<div class="ix"><span class="ix-n">' + esc(X.idx) + '</span><span class="ix-x">' + esc(X.nombre) + '</span><b class="num">' + esc(NC.num2(e.level)) + '</b><span class="chg ' + cls(R) + '">' + esc(NC.pct(R)) + '</span></div>'; }).join('') + '</div>';
+    const rows = m.order.filter(k => m.corps[k]).map(k => { const c = m.corps[k], r = c.off ? 0 : weekChange(c); return { c, r }; }).sort((a, b) => b.r - a.r);
+    h += '<div class="tele-body">' + teleNews() + '<section class="tele-list">' + rows.map(z => '<div class="tl"><span class="tk">' + emblem(z.c, 22) + esc(z.c.short) + '</span><b class="num">' + (z.c.bankrupt ? 'Quebró' : esc(NC.money(z.c.price))) + '</b><span class="chg ' + cls(z.r) + '">' + esc(NC.pct(z.r)) + '</span></div>').join('') + '</section></div>';
+    const tick = rows.map(z => '<span>' + esc(z.c.tk) + ' <b>' + esc(NC.num2(z.c.price)) + '</b> <i class="' + cls(z.r) + '">' + esc(NC.pct(z.r)) + '</i></span>').join('');
+    h += '<div class="tele-tape" aria-hidden="true"><div>' + tick + tick + '</div></div>';
+    return h;
+  }
+
+  /* ---- instalar en el celular y avisos ---- */
+  const standalone = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); S.installEv = e; const el = $('#phone-panel'); if (el) el.outerHTML = phonePanel(); });
+  window.addEventListener('appinstalled', () => { S.installEv = null; toast('Listo: la bolsa quedó instalada.'); });
+  function phonePanel() {
+    let inst;
+    if (standalone()) inst = '<p class="sub">Ya la tenés instalada.</p>';
+    else if (S.installEv) inst = '<p class="sub">Queda un ícono en tu pantalla de inicio y abre como una app.</p><div class="btns"><button class="btn red" data-act="install">Instalar la bolsa</button></div>';
+    else if (isIOS()) inst = '<p class="sub">En iPhone, abrila en Safari, tocá el botón Compartir y después «Agregar a inicio».</p>';
+    else inst = '<p class="sub">Desde el menú del navegador: «Instalar app» o «Agregar a la pantalla de inicio».</p>';
+    let notif;
+    if (!('Notification' in window)) notif = '<p class="hint">' + (isIOS() ? 'En iPhone, los avisos funcionan solo si la instalás en la pantalla de inicio.' : 'Este navegador no muestra avisos.') + '</p>';
+    else if (Notification.permission === 'granted') notif = '<p class="hint">Avisos activados: te avisa cuando sale el noticiero mientras la app está abierta, aunque estés en otra pestaña.</p>';
+    else if (Notification.permission === 'denied') notif = '<p class="hint">Bloqueaste los avisos para esta página. Se vuelven a activar desde los permisos del navegador.</p>';
+    else notif = '<div class="btns"><button class="btn" data-act="notif">Activar avisos</button></div><p class="hint">Te avisa cuando sale el noticiero mientras la app está abierta, aunque estés en otra pestaña.</p>';
+    return '<div class="panel" id="phone-panel"><h2 class="h3" style="margin-top:0">En tu celular</h2>' + inst + notif + '</div>';
+  }
+  let unseen = 0;
+  function setUnseen(n) {
+    unseen = n;
+    document.title = (n ? '(' + n + ') ' : '') + 'Bolsa de Night City';
+    try { if (n && navigator.setAppBadge) navigator.setAppBadge(n); else if (!n && navigator.clearAppBadge) navigator.clearAppBadge(); } catch (e) { }
+  }
+  function notify(title, body) {
+    if (!('Notification' in window) || Notification.permission !== 'granted' || !document.hidden) return;
+    const opts = { body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'bolsa' };
+    if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.ready.then(r => r.showNotification(title, opts)).catch(() => { });
+    else { try { new Notification(title, opts); } catch (e) { } }
+  }
+  function onNewWeek(n) {
+    if (S.busy) return;   // la que publicó fue esta misma pantalla
+    toast('Salió el noticiero de la semana ' + n + '.');
+    if (S.tab !== 'noticiero' || document.hidden) setUnseen(unseen + 1);
+    notify('Bolsa de Night City', 'Salió el noticiero de la semana ' + n + '. Lola ya está al aire.');
+  }
+
   /* ---- resumen de lo que pasó desde la última visita (se guarda en este navegador) ---- */
   const seenKey = () => 'ncx-seen-' + (myAccId() || S.me.id || 'anon');
   function getSeen() { try { return JSON.parse(localStorage.getItem(seenKey()) || 'null'); } catch (e) { return null; } }
@@ -459,7 +551,7 @@
     const date = NC.fechaLarga(NC.weekDate(m.start, m.week));
     let h = '<div class="mk-head"><div><h1 class="h1">Semana ' + m.week + ' · ' + esc(date) + '</h1>' +
       '<p class="sub">Cuatro bolsas que se mueven cada semana. Comprás y vendés a precio de mercado.</p>' + intelBanner() + '</div>' +
-      '<div class="mk-tools"><span class="status"><span class="dot' + (m.cfg.open ? '' : ' off') + '"></span>' + (m.cfg.open ? 'Mercado abierto' : 'Mercado cerrado por la Mano Negra') + '</span>' + granToggle() + '</div></div>';
+      '<div class="mk-tools"><a class="btn sm ghost" href="#tele">Modo tele</a><span class="status"><span class="dot' + (m.cfg.open ? '' : ' off') + '"></span>' + (m.cfg.open ? 'Mercado abierto' : 'Mercado cerrado por la Mano Negra') + '</span>' + granToggle() + '</div></div>';
     h += '<nav class="ixstrip" aria-label="Índices">' + NC.EX_IDS.map(id => {
       const e = m.ex[id], X = NC.EXCHANGES[id], R = s && s[id] ? s[id].R : 0;
       return '<a class="ix" href="#bn-' + id + '" data-act="ix-go" data-id="' + id + '"><span class="ix-n">' + esc(X.idx) + '</span><span class="ix-x">' + esc(X.nombre) + '</span><b class="num">' + esc(NC.num2(e.level)) + '</b><span class="chg ' + cls(R) + '">' + esc(NC.pct(R)) + '</span></a>';
@@ -498,7 +590,8 @@
     if (!S.weekLoaded) return nav + loadingHTML('Sintonizando N54…');
     if (!d) return nav + '<div class="empty">No se encontró el noticiero de esta semana.</div>';
     const nw = d.news || {};
-    let h = nav + '<article class="news"><div class="onair"><span class="live">EN VIVO</span>N54 · Bolsa al Rojo Vivo · con ' + esc(NC.News.ANCLA) + '</div>';
+    let h = nav + '<article class="news"><div class="onair"><span class="live">EN VIVO</span>N54 · Bolsa al Rojo Vivo · con ' + esc(NC.News.ANCLA) + '</div>' +
+      (canSpeak() ? '<div class="btns" style="margin:4px 0 0"><button class="btn sm' + (TTS.on ? ' red' : '') + '" data-act="tts" aria-pressed="' + TTS.on + '">' + (TTS.on ? 'Detener' : 'Escuchar el noticiero') + '</button></div>' : '');
     h += '<h1 class="h1">Semana ' + d.n + ' · ' + esc(NC.fechaLarga(d.date)) + '</h1>';
     h += '<p class="intro">' + esc(nw.intro) + '</p>';
     h += '<div class="rolls">' + NC.EX_IDS.map(id => { const x = d.ex[id]; return x && NC.EXCHANGES[id] ? '<div class="rollc">' + (isAdmin() ? die(x.n, x.e, x.b) : '') + '<p><b>' + NC.EXCHANGES[id].idx + ' <span class="' + cls(x.R) + '">' + esc(NC.pct(x.R)) + '</span></b><br><span class="sub">' + esc(NC.EXCHANGES[id].nombre) + '</span><br>' + esc(weekText(x)) + '</p></div>' : ''; }).join('') + '</div>';
@@ -548,6 +641,7 @@
     }
     h += '</div>';
     if (own) h += playPanel(id, a) + ordersPanel(a) + rumorPanel(a) + loanPanel(a);
+    h += phonePanel();
     if (own) h += '<div class="panel"><h2 class="h3" style="margin-top:0">Alias</h2><form id="f-alias" class="inline"><input type="text" id="al-in" maxlength="32" value="' + esc(a.alias || '') + '" aria-label="Alias"><button class="btn" type="submit">Guardar</button></form></div>';
     else h += '<div class="btns"><button class="btn ghost" data-act="unfollow">Dejar de seguir esta cuenta</button></div>';
     h += logHTML(a);
@@ -573,7 +667,7 @@
         '<div class="btns"><button class="btn red" type="submit"' + (S.busy ? ' disabled' : '') + '>Abrir cuenta</button></div>' + (S.accErr ? '<p class="err">' + esc(S.accErr) + '</p>' : '') + '</form>';
     }
     if (manual.length) h += '<div class="panel" style="text-align:left"><label class="f" for="follow-sel">Seguir una cuenta manual (la opera la Mano Negra)</label><select id="follow-sel"><option value="">Elegí una cuenta…</option>' + manual.map(k => '<option value="' + esc(k) + '">' + esc(accName(k, S.accounts[k])) + '</option>').join('') + '</select></div>';
-    return h + '</div>';
+    return h + '</div>' + (S.me.id ? '<div style="max-width:560px;margin:0 auto">' + phonePanel() + '</div>' : '');
   }
 
   function viewHistorial() {
@@ -874,13 +968,35 @@
   }
   function scheduleRender() {
     if (rq) return; rq = true;
-    requestAnimationFrame(() => { rq = false; if (editing()) { deferred = true; renderChrome(); return; } render(); });
+    requestAnimationFrame(() => { rq = false; if (editing()) { deferred = true; renderChrome(); return; } render(true); });
   }
-  document.addEventListener('focusout', () => { if (deferred) setTimeout(() => { if (!editing() && deferred) { deferred = false; render(); } }, 0); });
-  function render() {
+  document.addEventListener('focusout', () => { if (deferred) setTimeout(() => { if (!editing() && deferred) { deferred = false; render(true); } }, 0); });
+  /* Cuando la pantalla se redibuja sola (llegan datos de otro jugador), lo que estabas escribiendo no se pierde. */
+  function formSnapshot(root) {
+    const keep = {};
+    for (const el of root.querySelectorAll('input[id],select[id],textarea[id]')) {
+      if (el.type === 'checkbox') { if (el.checked !== el.defaultChecked) keep[el.id] = { c: el.checked }; continue; }
+      if (el.type === 'file' || el.type === 'radio') continue;
+      const def = el.tagName === 'SELECT' ? ((el.querySelector('option[selected]') || el.options[0] || {}).value) : el.defaultValue;
+      if (el.value !== def) keep[el.id] = { v: el.value };
+    }
+    for (const el of root.querySelectorAll('input[type=radio][name]:checked')) if (!el.defaultChecked) keep['radio:' + el.name] = { r: el.value };
+    return keep;
+  }
+  function formRestore(root, keep) {
+    for (const id in keep) {
+      const k = keep[id];
+      if (k.r != null) { const el = root.querySelector('input[type=radio][name="' + id.slice(6) + '"][value="' + k.r + '"]'); if (el) el.checked = true; continue; }
+      const el = document.getElementById(id); if (!el || !root.contains(el)) continue;
+      if (k.c != null) el.checked = k.c;
+      else if (el.tagName !== 'SELECT' || Array.from(el.options).some(o => o.value === k.v)) el.value = k.v;
+    }
+  }
+  function render(keepForm) {
     CH.clear();
     renderChrome();
     const main = $('#main');
+    const keep = keepForm ? formSnapshot(main) : null;
     let h;
     if (S.mode === 'loading') h = loadingHTML(S.timeout ? 'La bolsa todavía no responde. Puede ser la conexión: los datos van a aparecer apenas llegue la señal.' : 'Conectando con la bolsa de Night City…');
     else if (S.mode === 'login') h = viewLogin();
@@ -890,9 +1006,11 @@
     else if (!S.market || NC.isLegacy(S.market)) h = viewInit();
     else {
       if (S.tab === 'mano-negra' && !S.me.owner) S.tab = 'mercado';
-      h = S.tab === 'noticiero' ? viewNoticiero() : S.tab === 'cuenta' ? viewCuenta() : S.tab === 'historial' ? viewHistorial() : S.tab === 'ranking' ? viewRanking() : S.tab === 'mano-negra' ? (S.asPlayer ? '<div class="gate"><h1 class="h1">Estás viendo como jugador</h1><div class="btns" style="justify-content:center"><button class="btn yel" data-act="as-player">Volver a la Mano Negra</button></div></div>' : viewMano()) : viewMercado();
+      h = S.tab === 'tele' ? viewTele() : S.tab === 'noticiero' ? viewNoticiero() : S.tab === 'cuenta' ? viewCuenta() : S.tab === 'historial' ? viewHistorial() : S.tab === 'ranking' ? viewRanking() : S.tab === 'mano-negra' ? (S.asPlayer ? '<div class="gate"><h1 class="h1">Estás viendo como jugador</h1><div class="btns" style="justify-content:center"><button class="btn yel" data-act="as-player">Volver a la Mano Negra</button></div></div>' : viewMano()) : viewMercado();
     }
+    document.body.classList.toggle('tele', S.tab === 'tele' && !!S.market);
     main.innerHTML = h;
+    if (keep) formRestore(main, keep);
     renderSheet();
     mountCharts();
   }
@@ -1521,6 +1639,9 @@
     try {
       switch (act) {
         case 'seen': markSeen(); render(); break;
+        case 'tts': speakNews(); break;
+        case 'install': if (S.installEv) { const e = S.installEv; S.installEv = null; e.prompt(); try { await e.userChoice; } catch (er) { } render(); } break;
+        case 'notif': if ('Notification' in window) { try { await Notification.requestPermission(); } catch (er) { } render(); } break;
         case 'order-del': {
           const aId = myAccId(); if (!aId) break;
           const os = (S.accounts[aId].orders || []).slice(); os.splice(Number(id), 1);
@@ -1785,11 +1906,16 @@
       clearTimeout(t); S.timeout = false;
       const prevLatest = S.market ? S.market.week : null;
       S.market = snap.exists ? normalizeMarket(snap.data()) : null; S.mLoaded = true;
+      if (prevLatest != null && S.market && S.market.week > prevLatest) onNewWeek(S.market.week);
       if (S.market && S.market.week && (S.weekN == null || S.weekN === prevLatest || S.weekN > S.market.week)) selectWeek(S.market.week);
       scheduleRender();
     }, e => { clearTimeout(t); S.err = errMsg(e); S.mLoaded = true; scheduleRender(); });
     db.collection('accounts').onSnapshot(snap => {
       const a = {}; for (const d of snap.docs) a[d.id] = d.data();
+      if (S.me.owner && S.aLoaded && S.market && !S.busy) {
+        const w = S.market.week + 1;
+        for (const id in a) { const p = a[id].play, q = S.accounts[id] && S.accounts[id].play; if (id !== S.me.id && p && p.w === w && p.st === 'pend' && !(q && q.w === w && q.t === p.t)) { const nm = accName(id, a[id]); toast(nm + ' mandó una jugada.'); notify('Bolsa de Night City', nm + ' mandó una jugada para la semana ' + w + '.'); } }
+      }
       S.accounts = a; S.aLoaded = true; resolveNames(); scheduleRender();
     }, () => { S.aLoaded = true; scheduleRender(); });
     if (S.me.owner) db.doc('gm/table').onSnapshot(snap => {
@@ -1828,12 +1954,16 @@
   }
   function route() {
     const h = (location.hash || '').slice(1);
-    S.tab = TABS.some(t => t[0] === h) ? h : 'mercado';
+    S.tab = h === 'tele' || TABS.some(t => t[0] === h) ? h : 'mercado';
     S.sheet = null;
-    render(); window.scrollTo(0, 0);
+    if (S.tab !== 'noticiero') stopTTS(); else setUnseen(0);
+    render(); window.scrollTo(0, 0); teleTick();
   }
   window.addEventListener('hashchange', route);
-  S.tab = TABS.some(t => t[0] === location.hash.slice(1)) ? location.hash.slice(1) : 'mercado';
+  S.tab = location.hash === '#tele' || TABS.some(t => t[0] === location.hash.slice(1)) ? location.hash.slice(1) : 'mercado';
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && S.tab === 'noticiero') setUnseen(0); });
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => { });
   render();
   connect();
+  teleTick();
 }

@@ -22,6 +22,13 @@ Cada semana tira 1d60 por bolsa, mueve los precios según un ciclo tipo Wyckoff 
 
 Dividendos cada 13 semanas, órdenes automáticas (comprar si baja, vender si cae o si sube), préstamos del arreglador con cobradores, rumores pagos, quiebras y salidas a bolsa de corpos nuevas. Todo se calcula cuando la Mano Negra publica la semana; el detalle está en la pestaña Reglas.
 
+## En el celular y en la tele
+
+- **Instalarla:** en Android, «Mi cuenta» → «Instalar la bolsa» (o desde el menú del navegador). En iPhone, desde Safari: Compartir → «Agregar a inicio». Abre como una app y guarda los archivos para cargar rápido; los datos siguen necesitando conexión.
+- **Avisos:** «Mi cuenta» → «Activar avisos». Avisan cuando sale el noticiero (y a la Mano Negra, cuando llega una jugada) mientras la app está abierta, aunque sea en segundo plano. Con la app cerrada no llegan: eso necesitaría un servidor, y el plan gratis no lo tiene.
+- **Noticiero en voz alta:** botón «Escuchar el noticiero». Usa la voz que trae el celular.
+- **Modo tele:** botón «Modo tele» en el Mercado (o `#tele` al final de la dirección): índices, cotizaciones, el noticiero rotando y una cinta abajo. La pantalla no se apaga mientras está abierto.
+
 ## Usuarios: `usuarios.txt`
 
 Cada línea es `usuario:contraseña:rol`, con rol `mano` (la Mano Negra, admin) o `jugador`. Las líneas con `#` se ignoran.
@@ -73,3 +80,4 @@ Para correrla en tu compu: `python3 -m http.server 8000` en esta carpeta y abrí
 - `app.js`: interfaz, login contra `usuarios.txt`, panel de la Mano Negra y respaldos.
 - `backend.js`: conexión con Firebase (config web, sesión anónima y adaptador de Firestore).
 - `firestore.rules`: copia de las reglas publicadas en Firebase.
+- `sw.js`, `manifest.webmanifest` e `icons/`: lo que hace falta para instalarla en el celular.
