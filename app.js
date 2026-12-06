@@ -27,7 +27,7 @@
     ojoNo: '<path d="M3 3l18 18M10.6 5.1A10.6 10.6 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2M6.6 6.6C3.9 8.4 2 12 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/>'
   };
   const icon = k => '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + IC[k] + '</svg>';
-  const LOGK = { C: 'Compra', V: 'Venta', A: 'Ajuste de la Mano Negra', X: 'Apertura de cuenta', R: 'Reinicio', D: 'Dividendo', P: 'Préstamo', B: 'Devolución del préstamo', I: 'Interés del préstamo', M: 'Cobradores', Q: 'Quiebra', U: 'Rumor', Z: 'Orden cancelada' };
+  const LOGK = { C: 'Compra', V: 'Venta', A: 'Ajuste de la Mano Negra', X: 'Apertura de cuenta', R: 'Reinicio', D: 'Dividendo', P: 'Préstamo', B: 'Devolución del préstamo', I: 'Interés del préstamo', M: 'Cobradores', Q: 'Quiebra', U: 'Rumor (ya no existe)', Z: 'Orden cancelada' };
   const PUBLIC_EV = new Set(['tend_up', 'tend_down', 'pullback', 'correccion', 'rebote', 'gato', 'cisne', 'giro']);
 
   const S = {
@@ -513,7 +513,7 @@
       if (div > 0) li.push('<li>Cobraste <b class="up">' + esc(NC.money(div)) + '</b> de dividendos.</li>');
       const auto = since.filter(l => l.auto).length;
       if (auto) li.push('<li>Se ' + (auto === 1 ? 'ejecutó 1 orden automática' : 'ejecutaron ' + auto + ' órdenes automáticas') + '.</li>');
-      if (since.some(l => l.k === 'M')) li.push('<li class="down">Pasaron los cobradores del arreglador por tu cuenta.</li>');
+      if (since.some(l => l.k === 'M')) li.push('<li class="down">Pasaron los cobradores del fixer por tu cuenta.</li>');
       if (since.some(l => l.k === 'Q')) li.push('<li class="down">Quebró una corpo en la que tenías acciones.</li>');
       if (a.play && a.play.w === m.week && a.play.st) li.push('<li>Tu jugada de la semana ' + m.week + (a.play.st === 'ok' ? ' se aplicó.' : a.play.st === 'no' ? ' fue rechazada por la Mano Negra.' : ' no llegó a aprobarse.') + '</li>');
     }
@@ -544,7 +544,7 @@
     const id = myAccId(), a = id && S.accounts[id];
     if (!a) return '';
     const w = S.market.week + 1;
-    return (a.intel && a.intel.w === w && a.intel.text ? '<p class="intel">' + esc(a.intel.text) + '</p>' : '') + (a.rumor && a.rumor.w === w && a.rumor.text ? '<p class="intel">' + esc(a.rumor.text) + '</p>' : '');
+    return (a.intel && a.intel.w === w && a.intel.text ? '<p class="intel">' + esc(a.intel.text) + '</p>' : '');
   }
   function viewMercado() {
     const m = S.market, s = lastSum();
@@ -640,7 +640,7 @@
       h += '</tbody></table></div>';
     }
     h += '</div>';
-    if (own) h += playPanel(id, a) + ordersPanel(a) + rumorPanel(a) + loanPanel(a);
+    if (own) h += playPanel(id, a) + ordersPanel(a) + loanPanel(a);
     h += phonePanel();
     if (own) h += '<div class="panel"><h2 class="h3" style="margin-top:0">Alias</h2><form id="f-alias" class="inline"><input type="text" id="al-in" maxlength="32" value="' + esc(a.alias || '') + '" aria-label="Alias"><button class="btn" type="submit">Guardar</button></form></div>';
     else h += '<div class="btns"><button class="btn ghost" data-act="unfollow">Dejar de seguir esta cuenta</button></div>';
@@ -851,6 +851,15 @@
     }
     return h;
   }
+  /* Corpos del catálogo (y de las salidas a bolsa) que todavía no están en esta bolsa. */
+  const catalogMissing = m => NC.CATALOG.concat(NC.IPO_POOL).filter(x => !m.corps[x.id]);
+  function catalogHTML() {
+    const m = S.market, miss = catalogMissing(m);
+    if (!miss.length) return '';
+    let h = '<section class="panel"><div class="ph"><h2 class="h3" style="margin:0">Catálogo</h2>' + (miss.length > 1 ? '<button class="btn sm yel" data-act="cat-all">Sumar todas</button>' : '') + '</div><p class="sub">Corpos listas para sumar a tu bolsa. Entran con su precio inicial y empiezan a moverse la semana que viene.</p><ul class="plays">';
+    h += miss.map(x => '<li><div><b>' + esc(x.short) + '</b> · ' + esc((NC.EXCHANGES[x.ex] || {}).nombre || x.ex) + ' · ' + esc(NC.SECTORS[x.sector] || x.sector) + '<br><small class="sub">' + esc(x.desc || '') + '</small></div><div class="btns"><button class="btn sm" data-act="cat-add" data-id="' + esc(x.id) + '">Sumar</button></div></li>').join('');
+    return h + '</ul></section>';
+  }
   function corpsPanel() {
     const m = S.market;
     let h = '<section class="panel mn"><h2 class="h2">Corpos</h2><p class="sub">Editá datos, imagen y perfil de riesgo, suspendé la cotización o sumá corpos nuevas.</p><div class="btns"><button class="btn yel" data-act="corp-new">Nueva corpo</button></div>';
@@ -862,6 +871,7 @@
     }
     h += '</tbody></table></div></section>';
     if (S.corpForm) h += corpForm();
+    h += catalogHTML();
     return h;
   }
   function corpForm() {
@@ -900,9 +910,17 @@
       '<div><label class="f" for="cg-drift">Deriva corporativa (mod. al d60)</label><input type="number" id="cg-drift" min="-5" max="5" step="1" value="' + esc(c.drift) + '"></div>' +
       '<div><label class="f" for="cg-date">Fecha de la semana 0</label><input type="date" id="cg-date" value="' + esc(m.start) + '"></div></div>' +
       '<label class="chk"><input type="checkbox" id="cg-open"' + (c.open ? ' checked' : '') + '> Mercado abierto (los jugadores pueden comprar y vender)</label>' +
+      '<label class="chk"><input type="checkbox" id="cg-plays"' + (c.plays !== false ? ' checked' : '') + '> Jugadas de los jugadores (pueden mandar su tirada desde «Mi cuenta»)</label>' +
       '<label class="chk"><input type="checkbox" id="cg-ipo"' + (c.ipo !== false ? ' checked' : '') + '> Salidas a bolsa (de vez en cuando entra una corpo nueva)</label>' +
       '<label class="chk"><input type="checkbox" id="cg-cont"' + (c.contagion !== false ? ' checked' : '') + '> Contagio entre bolsas (±2 según el promedio de las tiradas de las otras)</label>' +
       '<label class="chk"><input type="checkbox" id="cg-phase"' + (c.showPhase ? ' checked' : '') + '> Mostrar a los jugadores la fase de Wyckoff (acumulación o distribución)</label>' +
+      '<h3 class="h3">Préstamos del fixer</h3>' +
+      '<label class="chk"><input type="checkbox" id="cg-loan"' + (c.loanOn !== false ? ' checked' : '') + '> Préstamos habilitados</label>' +
+      '<div class="row4"><div><label class="f" for="cg-lmax">Presta hasta (% del valor neto)</label><input type="number" id="cg-lmax" min="0" max="300" step="5" value="' + esc(Math.round(NC.loanCfg(m).max * 100)) + '"></div>' +
+      '<div><label class="f" for="cg-lrate">Interés semanal (%)</label><input type="number" id="cg-lrate" min="0" max="50" step="0.1" value="' + esc(NC.round2(NC.loanCfg(m).rate * 100)) + '"></div>' +
+      '<div><label class="f" for="cg-lcall">Cobradores si la deuda pasa del (% del valor neto)</label><input type="number" id="cg-lcall" min="10" max="500" step="5" value="' + esc(Math.round(NC.loanCfg(m).call * 100)) + '"></div>' +
+      '<div><label class="f" for="cg-lfee">Comisión de los cobradores (%)</label><input type="number" id="cg-lfee" min="0" max="100" step="1" value="' + esc(Math.round(NC.loanCfg(m).fee * 100)) + '"></div></div>' +
+      '<p class="hint">Si cerrás los préstamos, nadie puede pedir más, pero las deudas que ya existen siguen cobrando interés hasta que se devuelvan.</p>' +
       '<div class="btns"><button class="btn yel" type="submit">Guardar ajustes</button></div></form></section>';
     h += '<section class="panel"><h2 class="h3" style="margin-top:0">Vista</h2><p class="sub">Mirá la bolsa como la ve un jugador, sin fases ocultas ni ganchos.</p><div class="btns"><button class="btn" data-act="as-player">Ver como jugador</button></div></section>';
     h += '<section class="panel"><h2 class="h3" style="margin-top:0">Respaldo</h2><p class="sub">El plan gratis de Firebase no guarda copias automáticas. Descargá un respaldo después de cada sesión: incluye el mercado, los noticieros, los ganchos y todas las cuentas.</p>' + restoreHTML() + '</section>';
@@ -912,8 +930,9 @@
     return h;
   }
   function rulesPanel() {
+    const m = S.market;
     return '<section class="panel"><h2 class="h2">Cómo funciona el motor</h2><p class="sub">Solo lo ve la Mano Negra. Los jugadores ven cómo cerró cada mercado, nunca las tiradas.</p>' +
-      '<p><b>Cuatro bolsas.</b> Bolsa Arasaka (las tres facciones), Bolsa Militech, Mercado Americano (Biotechnica, Ziggurat, Petrochem, Continental Brands, Rocklin, Network 54, Trauma Team y Danger Girl) y Mercado Extranjero (SovOil y Zhirafa). Las corpos nuevas van a la bolsa que elijas.</p>' +
+      '<p><b>Cuatro bolsas.</b> ' + NC.EX_IDS.map(x => esc(NC.EXCHANGES[x].nombre) + ' (' + esc(corpsOf(x).map(k => m.corps[k].short).join(', ')) + ')').join('; ') + '. Las corpos nuevas van a la bolsa que elijas.</p>' +
       '<p><b>1d60 por bolsa.</b> 1–10 Bear market duro, 11–20 Bear market, 21–40 Lateral, 41–50 Bull market, 51–60 Bull market duro. Dentro de cada banda el número importa: un 1 es una catástrofe (el índice cae entre 10 y 16 %), un 10 es una caída de 3 a 4 %, un 20 apenas un 1 % y un 60 una euforia de 7 a 11 %. Las caídas son más violentas que las subas, como en los mercados reales, y la volatilidad acumulada decide dónde cae cada semana dentro de ese rango.</p>' +
       '<p><b>Modificadores.</b> La tirada natural se ajusta con la fase del ciclo, la deriva corporativa (+2 por defecto, la inflación de la reconstrucción), el contagio de las otras bolsas (±2 según el promedio de sus tiradas) y los arrastres de eventos de la semana anterior. Un 1 natural siempre es catástrofe y un 60 natural siempre es euforia.</p>' +
       '<p><b>Ciclo de Wyckoff.</b> Cada bolsa está en Acumulación, Tendencia alcista, Distribución o Tendencia bajista. Las tendencias suman o restan 4 al d60 y se cansan con el tiempo; los rangos acumulan presión de ruptura. Eventos: spring (sacudida que rebota), signo de fuerza (ruptura alcista), clímax comprador (techo eufórico), upthrust (trampa alcista), signo de debilidad (ruptura bajista), clímax vendedor (capitulación que suele marcar el piso) y rebote del gato muerto. En 20.000 semanas simuladas, las alzas duran unas 8 semanas, las bajas unas 6 y los rangos unas 4.</p>' +
@@ -927,8 +946,7 @@
       '<h3 class="h3">Economía</h3>' +
       '<p><b>Dividendos.</b> Cada ' + NC.DIV_EVERY + ' semanas las corpos tranquilas pagan: 5 % anual las de volatilidad propia baja, 2 % las normales, 4 % Trauma Team; las volátiles no reparten. Se cobra al publicar la semana.</p>' +
       '<p><b>Órdenes automáticas.</b> Comprar si baja a, vender si cae a, vender si sube a. Se revisan al cerrar cada semana con el precio nuevo y se ejecutan a mercado, con comisión, si alcanza el efectivo o los títulos.</p>' +
-      '<p><b>Préstamos.</b> El arreglador presta hasta la mitad del valor neto de la cuenta, al ' + String(NC.LOAN.rate * 100).replace('.', ',') + ' % semanal. Si la deuda supera el valor neto, los cobradores venden lo necesario para dejarla en la mitad y se cobran un ' + Math.round(NC.LOAN.fee * 100) + ' %. Sale en el noticiero sin nombres y en tus ganchos con nombres. El valor de las cuentas (y el ranking) ya descuenta la deuda.</p>' +
-      '<p><b>Rumores.</b> Un jugador paga 100, 250 o 500 Ed por saber si una corpo sube o baja la semana siguiente; aciertan 65, 80 o 92 de cada 100 veces. El dato le llega cuando tirás la semana.</p>' +
+      '<p><b>Préstamos.</b> ' + (NC.loanCfg(m).on ? 'Un fixer presta hasta el ' + Math.round(NC.loanCfg(m).max * 100) + ' % del valor neto de la cuenta, al ' + String(NC.round2(NC.loanCfg(m).rate * 100)).replace('.', ',') + ' % semanal. Si la deuda pasa del ' + Math.round(NC.loanCfg(m).call * 100) + ' % del valor neto, los cobradores venden lo necesario para dejarla en el máximo y se cobran un ' + Math.round(NC.loanCfg(m).fee * 100) + ' %. Sale en el noticiero sin nombres y en tus ganchos con nombres. El valor de las cuentas (y el ranking) ya descuenta la deuda. Las condiciones se cambian en Ajustes.' : 'Cerrados (se abren en Ajustes). Las deudas que ya existen siguen cobrando interés.') + '</p>' +
       '<p><b>Quiebras y salidas a bolsa.</b> Una corpo que pierde el 95 % de su precio de estreno quiebra: deja de cotizar y sus acciones valen cero (las facciones de Arasaka no quiebran). Cada semana hay un 3 % de chances de que salga a bolsa una corpo nueva (25 % si alguna quebró hace poco); se puede apagar en Ajustes.</p>' +
       '<p><b>Deshacer</b> devuelve el mercado, pero no los dividendos, intereses, órdenes ni cobradores que ya se aplicaron a las cuentas.</p></section>';
   }
@@ -1068,12 +1086,6 @@
       const intel = { w: d.week, text: text || '' };
       if (text || (S.accounts[p.acc].intel && S.accounts[p.acc].intel.w === d.week)) { try { await dupd('accounts/' + p.acc, { intel }); } catch (e) { } }
     }
-    for (const id of Object.keys(S.accounts)) {
-      const a = S.accounts[id];
-      if (!a.rumor || a.rumor.w !== d.week) continue;
-      const text = NC.rumorText(a, S.market, d, NC.makeRng((d.newsSeed || 1) + id.length * 7919 + id.charCodeAt(0)));
-      try { await dupd('accounts/' + id, { rumor: { w: a.rumor.w, id: a.rumor.id, tier: a.rumor.tier, text } }); } catch (e) { }
-    }
   }
   /* Cierra la semana de todas las cuentas: quiebras, dividendos, órdenes, intereses y cobradores.
      Si hubo cobradores, lo agrega al noticiero (sin nombres) y a los ganchos (con nombres). */
@@ -1086,8 +1098,8 @@
       if (z.notes.some(x => x.k === 'margin')) hit.push(accName(id, accs[id]));
     }
     if (hit.length && d.news) {
-      d.news.items = (d.news.items || []).concat([{ k: 'cob', tag: 'La calle', title: 'Los cobradores salieron a trabajar', body: (hit.length === 1 ? 'Un inversor' : hit.length + ' inversores') + ' de la ciudad se quedaron sin margen y los cobradores de un arreglador de Heywood pasaron a buscar lo suyo. Vendieron lo que había que vender y se cobraron la visita.' }]);
-      d.hooks = (d.hooks || []).concat(hit.map(nm => 'Los cobradores le vaciaron la cuenta a ' + nm + ', pero la deuda no se termina ahí: el arreglador quiere un favor para dejarlo en paz.'));
+      d.news.items = (d.news.items || []).concat([{ k: 'cob', tag: 'La calle', title: 'Los cobradores salieron a trabajar', body: (hit.length === 1 ? 'Un inversor' : hit.length + ' inversores') + ' de la ciudad se quedaron sin margen y los cobradores de un fixer de Heywood pasaron a buscar lo suyo. Vendieron lo que había que vender y se cobraron la visita.' }]);
+      d.hooks = (d.hooks || []).concat(hit.map(nm => 'Los cobradores le vaciaron la cuenta a ' + nm + ', pero la deuda no se termina ahí: el fixer quiere un favor para dejarlo en paz.'));
     }
     return out;
   }
@@ -1105,7 +1117,8 @@
     const m = S.market, w = m.week + 1, plays = playsFor(w);
     let h = '<section class="panel mn"><h2 class="h2">La mesa · semana ' + w + '</h2><p class="sub">Lo que pase en la partida y las jugadas de los jugadores se suman a la tirada.' +
       (S.draft ? ' <b>Ya tenés un borrador:</b> para que cuente lo que cambies acá, tocá «Volver a tirar».' : '') + '</p>';
-    h += '<h3 class="h3">Jugadas de los jugadores</h3>';
+    const open = m.cfg.plays !== false;
+    h += '<div class="ph"><h3 class="h3">Jugadas de los jugadores</h3><button class="btn sm' + (open ? '' : ' yel') + '" data-act="plays-toggle">' + (open ? 'Cerrar jugadas' : 'Abrir jugadas') + '</button></div>' + (open ? '' : '<p class="hint">Las jugadas están cerradas: los jugadores no pueden mandar nuevas.</p>');
     if (!plays.length) h += '<p class="hint">Nadie cargó una jugada para esta semana. Los jugadores la cargan desde «Mi cuenta».</p>';
     else {
       h += '<ul class="plays">' + plays.map(p => '<li><div><span class="who">' + esc(p.name) + '</span> ' + playLine(p) + '</div><div class="btns">' +
@@ -1133,27 +1146,16 @@
     return h + '</section>';
   }
 
-  /* ---- el arreglador: préstamos, rumores y órdenes ---- */
+  /* ---- el fixer: préstamos y órdenes ---- */
   function loanPanel(a) {
-    const m = S.market, L = NC.LOAN, debt = Number(a.loan) || 0, room = NC.loanRoom(a, m);
-    let h = '<div class="panel"><h2 class="h3" style="margin-top:0">Préstamo del arreglador</h2><p class="sub">Un arreglador de Heywood te presta hasta la mitad de lo que vale tu cuenta. Cobra ' + String(L.rate * 100).replace('.', ',') + ' % por semana. Si la deuda supera lo que vale tu cuenta, manda a los cobradores: venden lo tuyo y se quedan con un ' + Math.round(L.fee * 100) + ' % de comisión.</p>';
-    h += '<div class="kpis sm"><div class="kpi"><small>Deuda</small><b class="num' + (debt ? ' down' : '') + '">' + esc(NC.money(debt)) + '</b></div><div class="kpi"><small>Te presta hasta</small><b class="num">' + esc(NC.money(room)) + '</b></div></div>';
+    const m = S.market, L = NC.loanCfg(m), debt = Number(a.loan) || 0, room = NC.loanRoom(a, m);
+    if (!L.on && !debt) return '';
+    let h = '<div class="panel"><h2 class="h3" style="margin-top:0">Préstamo del fixer</h2>';
+    h += L.on ? '<p class="sub">Un fixer de Heywood te presta hasta el ' + Math.round(L.max * 100) + ' % de lo que vale tu cuenta. Cobra ' + String(NC.round2(L.rate * 100)).replace('.', ',') + ' % por semana. Si la deuda pasa del ' + Math.round(L.call * 100) + ' % de lo que vale tu cuenta, manda a los cobradores: venden lo tuyo y se quedan con un ' + Math.round(L.fee * 100) + ' % de comisión.</p>'
+      : '<p class="sub">La Mano Negra cerró los préstamos: no podés pedir más, pero tu deuda sigue cobrando ' + String(NC.round2(L.rate * 100)).replace('.', ',') + ' % por semana hasta que la devuelvas.</p>';
+    h += '<div class="kpis sm"><div class="kpi"><small>Deuda</small><b class="num' + (debt ? ' down' : '') + '">' + esc(NC.money(debt)) + '</b></div>' + (L.on ? '<div class="kpi"><small>Te presta hasta</small><b class="num">' + esc(NC.money(room)) + '</b></div>' : '') + '</div>';
     h += '<form id="f-loan" class="inline"><label class="f" for="ln-amt" style="margin:0;align-self:center">Monto</label><input type="number" id="ln-amt" min="1" step="1" inputmode="decimal" style="max-width:140px" required>' +
-      '<button class="btn" type="submit" data-way="borrow">Pedir</button>' + (debt ? '<button class="btn" type="submit" data-way="repay">Devolver</button>' : '') + '</form>';
-    return h + '</div>';
-  }
-  function rumorPanel(a) {
-    const m = S.market, w = m.week + 1, r = a.rumor && a.rumor.w === w ? a.rumor : null;
-    let h = '<div class="panel"><h2 class="h3" style="margin-top:0">Rumores</h2>';
-    if (r) {
-      const c = m.corps[r.id], T = NC.RUMORS.find(x => x.id === r.tier);
-      h += '<p class="sub">Compraste ' + esc(T ? T.nombre.toLowerCase() : 'un rumor') + ' sobre ' + esc(c ? c.short : r.id) + '.</p>' + (r.text ? '<p class="intel">' + esc(r.text) + '</p>' : '<p class="hint">Te lo pasan cuando la Mano Negra tire la semana ' + w + '.</p>');
-      return h + '</div>';
-    }
-    h += '<p class="sub">Pagás y te dicen si una corpo sube o baja la semana que viene. No siempre aciertan: cuanto más pagás, más confiable. Uno por semana.</p>';
-    h += '<form id="f-rumor"><div class="row"><div><label class="f" for="ru-c">Corpo</label><select id="ru-c">' + m.order.filter(k => m.corps[k] && !m.corps[k].off).map(k => '<option value="' + esc(k) + '">' + esc(m.corps[k].short) + '</option>').join('') + '</select></div>' +
-      '<div><label class="f" for="ru-t">Fuente</label><select id="ru-t">' + NC.RUMORS.map(t => '<option value="' + t.id + '">' + esc(t.nombre + ' · ' + NC.money(t.cost) + ' · acierta ' + Math.round(t.acc * 100) + ' %') + '</option>').join('') + '</select></div></div>' +
-      '<div class="btns"><button class="btn" type="submit">Comprar rumor</button></div></form>';
+      (L.on ? '<button class="btn" type="submit" data-way="borrow">Pedir</button>' : '') + (debt ? '<button class="btn" type="submit" data-way="repay">Devolver</button>' : '') + '</form>';
     return h + '</div>';
   }
   function ordersPanel(a) {
@@ -1176,6 +1178,7 @@
       if (p.st !== 'ok') h += '<div class="btns"><button class="btn sm ghost" data-act="play-del">Retirar jugada</button></div>';
       return h + '</div>';
     }
+    if (m.cfg.plays === false) return h + '<p class="sub">La Mano Negra cerró las jugadas por ahora. Cuando las abra, vas a poder mandar tu tirada desde acá.</p></div>';
     const kind = NC.PLAYS[S.plKind] ? S.plKind : 'mover', K = NC.PLAYS[kind];
     h += '<p class="sub">Tirás en la mesa: estadística + habilidad + 1d10. Cargá los números y la Mano Negra la aprueba. Una jugada por semana.</p>';
     h += '<form id="f-play"><label class="f" for="pl-kind">Qué querés hacer</label><select id="pl-kind">' + Object.keys(NC.PLAYS).map(k => '<option value="' + k + '"' + (k === kind ? ' selected' : '') + '>' + esc(NC.PLAYS[k].nombre) + '</option>').join('') + '</select>' +
@@ -1426,7 +1429,12 @@
     c.fee = Math.max(0, Math.min(20, num('#cg-fee', c.fee)));
     c.ttT = Math.max(0, Math.min(40, Math.round(num('#cg-tt', c.ttT))));
     c.drift = Math.max(-5, Math.min(5, Math.round(num('#cg-drift', c.drift))));
-    c.open = $('#cg-open').checked; c.contagion = $('#cg-cont').checked; c.ipo = $('#cg-ipo').checked; c.showPhase = $('#cg-phase').checked;
+    c.open = $('#cg-open').checked; c.contagion = $('#cg-cont').checked; c.ipo = $('#cg-ipo').checked; c.plays = $('#cg-plays').checked;
+    c.loanOn = $('#cg-loan').checked;
+    c.loanMax = Math.max(0, Math.min(3, num('#cg-lmax', 50) / 100));
+    c.loanRate = Math.max(0, Math.min(0.5, num('#cg-lrate', 1.5) / 100));
+    c.loanCall = Math.max(0.1, Math.min(5, num('#cg-lcall', 100) / 100));
+    c.loanFee = Math.max(0, Math.min(1, num('#cg-lfee', 10) / 100)); c.showPhase = $('#cg-phase').checked;
     const dt = $('#cg-date').value; if (/^\d{4}-\d{2}-\d{2}$/.test(dt)) m.start = dt;
     await busy('Guardando los ajustes…', async () => {
       try { await dset('market/state', m); S.market = normalizeMarket(m); toast('Ajustes guardados.'); } catch (e) { toast(errMsg(e)); }
@@ -1639,6 +1647,22 @@
     try {
       switch (act) {
         case 'seen': markSeen(); render(); break;
+        case 'plays-toggle': {
+          const m = clone(S.market); m.cfg.plays = m.cfg.plays === false;
+          await busy(m.cfg.plays ? 'Abriendo las jugadas…' : 'Cerrando las jugadas…', () => dset('market/state', m), true);
+          S.market = normalizeMarket(m); render(); break;
+        }
+        case 'cat-add': case 'cat-all': {
+          const m = clone(S.market), ids = act === 'cat-all' ? catalogMissing(m).map(x => x.id) : [id];
+          for (const cid of ids) {
+            const x = catalogMissing(m).find(z => z.id === cid); if (!x) continue;
+            const c = clone(x), p0 = NC.round2(Number(x.p0) || 40);
+            Object.assign(c, { p0, price: p0, hist: [p0], listed: m.week });
+            m.corps[c.id] = c; m.order.push(c.id);
+          }
+          await busy(ids.length > 1 ? 'Sumando ' + ids.length + ' corpos…' : 'Sumando la corpo…', () => dset('market/state', m), true);
+          S.market = normalizeMarket(m); toast(ids.length > 1 ? 'Sumaste ' + ids.length + ' corpos a la bolsa.' : 'Corpo sumada a la bolsa.'); render(); break;
+        }
         case 'tts': speakNews(); break;
         case 'install': if (S.installEv) { const e = S.installEv; S.installEv = null; e.prompt(); try { await e.userChoice; } catch (er) { } render(); } break;
         case 'notif': if ('Notification' in window) { try { await Notification.requestPermission(); } catch (er) { } render(); } break;
@@ -1776,16 +1800,7 @@
         try {
           const na = way === 'repay' ? NC.repay(S.accounts[aId], S.market, amt) : NC.borrow(S.accounts[aId], S.market, amt);
           await busy(way === 'repay' ? 'Devolviendo…' : 'Pidiendo el préstamo…', () => dupd('accounts/' + aId, { ed: na.ed, loan: na.loan, log: na.log }), true);
-          toast(way === 'repay' ? 'Devolviste ' + NC.money(amt) + '.' : 'El arreglador te prestó ' + NC.money(amt) + '. No te olvides de devolverlo.');
-        } catch (e) { toast(e.message || errMsg(e)); }
-        return;
-      }
-      if (f.id === 'f-rumor') {
-        const aId = myAccId(); if (!aId) return;
-        try {
-          const na = NC.buyRumor(S.accounts[aId], S.market, $('#ru-c').value, $('#ru-t').value);
-          await busy('Pagando el rumor…', () => dupd('accounts/' + aId, { ed: na.ed, rumor: na.rumor, log: na.log }), true);
-          toast('Pagaste. Te lo cuentan cuando la Mano Negra tire la semana.');
+          toast(way === 'repay' ? 'Devolviste ' + NC.money(amt) + '.' : 'El fixer te prestó ' + NC.money(amt) + '. No te olvides de devolverlo.');
         } catch (e) { toast(e.message || errMsg(e)); }
         return;
       }

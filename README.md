@@ -20,7 +20,7 @@ Cada semana tira 1d60 por bolsa, mueve los precios según un ciclo tipo Wyckoff 
 
 ## Economía
 
-Dividendos cada 13 semanas, órdenes automáticas (comprar si baja, vender si cae o si sube), préstamos del arreglador con cobradores, rumores pagos, quiebras y salidas a bolsa de corpos nuevas. Todo se calcula cuando la Mano Negra publica la semana; el detalle está en la pestaña Reglas.
+Dividendos cada 13 semanas, órdenes automáticas (comprar si baja, vender si cae o si sube), préstamos del fixer con cobradores, quiebras y salidas a bolsa de corpos nuevas. Todo se calcula cuando la Mano Negra publica la semana; el detalle está en la pestaña Reglas.
 
 ## En el celular y en la tele
 

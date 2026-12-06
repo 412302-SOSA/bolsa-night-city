@@ -16,7 +16,7 @@
     panico: [
       '¡Buuuueeeenos días, Night City! Son las seis de la mañana del {dia} y, si estás escuchando esto desde un balcón de Marina Superior, alejate del borde, chumba. Soy {ancla}, esto es Bolsa al Rojo Vivo, y hoy el tablero está más rojo que el cielo de la Era del Rojo.',
       '¡Buuuenos días, Night City! Agarrá el café sintético, ajustá el implante auditivo y respirá hondo: soy {ancla}, esto es Bolsa al Rojo Vivo por N54, y esta semana los mercados se fueron por la alcantarilla con todo y ratas.',
-      'Bueeeenos días, Night City... o lo que queda de ellos. Es {fecha} y los corredores de Charter Hill no saben si llamar a su arreglador o a Trauma Team. Soy {ancla} y esto es Bolsa al Rojo Vivo.'
+      'Bueeeenos días, Night City... o lo que queda de ellos. Es {fecha} y los corredores de Charter Hill no saben si llamar a su fixer o a Trauma Team. Soy {ancla} y esto es Bolsa al Rojo Vivo.'
     ],
     malo: [
       '¡Buuuueeeenos días, Night City! Es {dia} y los números vienen torcidos, como el precio del pienso en Heywood. Soy {ancla}, esto es Bolsa al Rojo Vivo, y te cuento quién sangró esta semana.',
@@ -439,7 +439,7 @@
       '{Corp} contrató mercenarios para custodiar {act}: no quiere que nadie aproveche su debilidad.',
       '{Corp} congeló ascensos y bonos. En los pasillos se habla de purgas.',
       '{Corp} pidió una reunión urgente con {gob} para negociar un rescate.'],
-    bear: ['{Corp} recortó el presupuesto de seguridad de {act}. Más de un arreglador ya anotó la dirección.',
+    bear: ['{Corp} recortó el presupuesto de seguridad de {act}. Más de un fixer ya anotó la dirección.',
       '{Corp} postergó la apertura de una planta en {barrio}.',
       '{Corp} subió precios para compensar la caída de ventas.',
       '{Corp} lanzó una campaña de prensa agresiva contra {rival}.'],
@@ -457,11 +457,11 @@
 
   /* ---------------- impacto en la calle ---------------- */
   const CALLE_MOOD = {
-    panico: [['Corridas en las casas de cambio de Pequeña Europa: el eurodólar corporativo se compra a cualquier precio.', 'Comprar o vender con un arreglador cuesta un escalón de precio más esta semana.'],
+    panico: [['Corridas en las casas de cambio de Pequeña Europa: el eurodólar corporativo se compra a cualquier precio.', 'Comprar o vender con un fixer cuesta un escalón de precio más esta semana.'],
       ['Toque de queda informal en Charter Hill: la seguridad privada dispara primero y pregunta después.', 'Moverse por zonas corporativas de noche exige papeles o un buen soborno.']],
     malo: [['Más carteles de «se alquila» en {barrio}: las corpos achican oficinas.', 'Alquileres comerciales a la baja: buen momento para conseguir local o escondite.'],
       ['Los bares se llenan de ex empleados corporativos con ciberware de empresa y ganas de vender secretos.', 'Conseguir información de una corpo es más fácil (y más barato) esta semana.']],
-    mixto: [['Ni fiesta ni funeral: los arregladores dicen que hay trabajo, pero que pagan tarde.', 'Los gigs pagan lo de siempre, pero a treinta días.'],
+    mixto: [['Ni fiesta ni funeral: los fixers dicen que hay trabajo, pero que pagan tarde.', 'Los gigs pagan lo de siempre, pero a treinta días.'],
       ['Calma tensa en {barrio}: las pandillas esperan a ver para qué lado sopla el viento.', 'Semana tranquila para moverse, salvo que llames la atención.']],
     bueno: [['Las corpos contratan: hay fila en las oficinas de reclutamiento de {barrio}.', 'Más trabajos legales disponibles; los gigs de seguridad pagan un 10 % más.'],
       ['Los restaurantes de Marina Superior están llenos de corpos celebrando.', 'Buena semana para robos, estafas y extracciones de ejecutivos distraídos.']],
@@ -470,7 +470,7 @@
   };
   const CALLE_SEC = {
     seguridad: { down: ['Agentes de seguridad de {corp} despedidos ofrecen sus servicios en {barrio}.', 'Contratar músculo cuesta menos esta semana.'], up: ['Más patrullas privadas de {corp} en {barrio}: menos robos, más controles.', 'Moverse armado por la zona trae problemas.'] },
-    armas: { down: ['Excedentes de {corp} aparecen en el mercado nocturno de {barrio}.', 'Armas y munición un 10 % más baratas con el arreglador.'], up: ['Las armerías suben precios: la demanda de {prod} está al rojo.', 'Armas y munición un 10 % más caras.'] },
+    armas: { down: ['Excedentes de {corp} aparecen en el mercado nocturno de {barrio}.', 'Armas y munición un 10 % más baratas con el fixer.'], up: ['Las armerías suben precios: la demanda de {prod} está al rojo.', 'Armas y munición un 10 % más caras.'] },
     biotec: { down: ['Cultivos enfermos: el pan de trigo de verdad desaparece de las góndolas.', 'La comida fresca sube un escalón de precio.'], up: ['Buenas cosechas: la comida fresca vuelve a los mercados de {barrio}.', 'La comida fresca baja un escalón de precio.'] },
     alimentos: { down: ['Escasez de pienso en {barrio}: colas en las tiendas Oasis y peleas en las colas.', 'Comida un escalón más cara (de Asequible a Costoso) en los barrios pobres.'], up: ['Promociones de {prod} por todos lados: la Reina del Pienso reparte muestras.', 'Comida barata; el programa Comunidad Oasis da puntos dobles.'] },
     medios: { down: ['N54 en crisis: más repeticiones y menos noticieros.', 'Difícil que los medios cubran algo: buena semana para trabajos discretos.'], up: ['{Corp} busca historias y paga por material exclusivo.', 'Un Medios puede vender una primicia por el doble.'] },

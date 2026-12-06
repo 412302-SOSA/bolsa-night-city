@@ -329,10 +329,67 @@
       prod: ['investigaciones para famosos', 'recuperación de personas y bienes', 'contrainteligencia'],
       act: ['su oficina de Night City', 'los archivos de la finca de New Westbrook'],
       riv: ['taka', 'kiji'], rivx: [], beta: 0.6, xb: 0, idio: 0.1, p0: 27, color: '#ff4fa3', glyph: 'DG'
+    },
+    /* ---- corpos medianas y chicas (las de mundo de Cyberpunk + algunas propias) ---- */
+    {
+      id: 'lazr', tk: 'LZRS', name: 'Lazarus Security', short: 'Lazarus', ex: 'AME', sector: 'seguridad',
+      sede: 'Night City', jefe: 'La dirección de Lazarus', rostro: 'Un excomandante con cara de pocos amigos', emp: 'Unos pocos miles', barrio: 'el centro urbano en reconstrucción',
+      desc: 'Contratista de seguridad privada de Night City. Custodia lugares como la Bolsa Mundial, la plaza de Network 54 y la torre de Trauma Team. No es Militech, pero cobra como si lo fuera.',
+      prod: ['custodia de edificios', 'escoltas', 'patrullas privadas'], act: ['su cuartel del centro', 'la garita de la plaza de Network 54', 'un depósito de vehículos en Heywood'],
+      riv: ['mti', 'kiji'], rivx: [], beta: 0.9, xb: 0, idio: 0.06, p0: 64, color: '#7d8a99', glyph: 'LZ'
+    },
+    {
+      id: 'malo', tk: 'MALO', name: 'Malorian Arms', short: 'Malorian', ex: 'AME', sector: 'armas',
+      sede: 'Night City', jefe: 'Una familia de armeros', rostro: 'Una diseñadora de armas que no da entrevistas', emp: 'Unos cientos', barrio: 'Pequeña Europa',
+      desc: 'Armería de autor: pocas armas, carísimas y famosas. La pistola de Johnny Silverhand salió de su taller. Vive de su leyenda y de los coleccionistas.',
+      prod: ['pistolas de autor', 'armas a medida'], act: ['su taller de Pequeña Europa', 'su sala de exhibición en Charter Hill'],
+      riv: [], rivx: ['Militech', 'los fabricantes baratos'], beta: 1.1, xb: 0, idio: 0.1, p0: 88, color: '#b5302a', glyph: 'MA'
+    },
+    {
+      id: 'kend', tk: 'KNDC', name: 'Kendachi', short: 'Kendachi', ex: 'EXT', sector: 'armas',
+      sede: 'Japón', jefe: 'Un maestro forjador', rostro: 'Un espadachín publicitario', emp: 'Unos pocos miles', barrio: 'el antiguo barrio japonés',
+      desc: 'Fabricante japonés de monoespadas y armas blancas de alta tecnología. Lujo para samuráis callejeros con ahorros.',
+      prod: ['monokatanas', 'cuchillas de monofilamento'], act: ['su tienda del antiguo barrio japonés', 'su forja en Japón'],
+      riv: [], rivx: ['Arasaka'], beta: 1.0, xb: 0.1, idio: 0.08, p0: 72, color: '#c9c9c9', glyph: 'KE'
+    },
+    {
+      id: 'strn', tk: 'STRN', name: 'Sternmeyer', short: 'Sternmeyer', ex: 'EXT', sector: 'armas',
+      sede: 'Alemania', jefe: 'Un directorio europeo', rostro: 'Un vocero con traje gris', emp: 'Unos miles', barrio: 'Pequeña Europa',
+      desc: 'Armas europeas confiables y sin gracia. Le venden a policías, ejércitos chicos y a cualquiera con los papeles en orden.',
+      prod: ['fusiles de asalto', 'armamento policial'], act: ['su oficina de ventas en Pequeña Europa', 'su fábrica en Alemania'],
+      riv: ['mti'], rivx: [], beta: 0.9, xb: 0.2, idio: 0.05, p0: 95, color: '#4a5a3a', glyph: 'SM'
+    },
+    {
+      id: 'rcyh', tk: 'RCYH', name: 'Recicladora Heywood', short: 'Recicladora Heywood', ex: 'AME', sector: 'otro',
+      sede: 'Night City', jefe: 'Una cooperativa que se hizo corpo', rostro: 'La Tía Marga, dueña de medio Heywood', emp: 'Unos cientos', barrio: 'la zona industrial de Heywood',
+      desc: 'Compra chatarra, autos quemados y ciberware usado de la zona de combate, y lo vende por kilo. Negocio aburrido, sucio y que nunca para.',
+      prod: ['metal reciclado', 'repuestos usados', 'ciberware de segunda mano'], act: ['su playa de chatarra en Heywood', 'una prensa hidráulica en la zona industrial'],
+      riv: [], rivx: ['los Maelstrom, que le roban la mercadería'], beta: 0.7, xb: 0, idio: 0.04, p0: 22, color: '#8a6d3b', glyph: 'RH'
+    },
+    {
+      id: 'puls', tk: 'PULS', name: 'Pulso Records', short: 'Pulso', ex: 'AME', sector: 'medios',
+      sede: 'Night City', jefe: 'Un productor que fue rockerboy', rostro: 'La banda del momento', emp: 'Unos cientos', barrio: 'la zona caliente',
+      desc: 'Sello de música y braindance para rockerboys de la calle. Si la banda pega, la acción vuela; si se separa, se hunde con ella.',
+      prod: ['discos de rockerboys', 'braindance de recitales'], act: ['su estudio en la zona caliente', 'un club en Pequeña China'],
+      riv: ['n54'], rivx: [], beta: 1.3, xb: 0, idio: 0.12, p0: 18, color: '#e83fb0', glyph: 'PU'
+    },
+    {
+      id: 'hidp', tk: 'HIDP', name: 'Hidropónicas del Pacífico', short: 'Hidropónicas', ex: 'AME', sector: 'alimentos',
+      sede: 'Night City', jefe: 'Una ingeniera agrónoma', rostro: 'Una ingeniera agrónoma', emp: 'Unos cientos', barrio: 'el Parque de Pacífica',
+      desc: 'Granjas verticales en edificios abandonados de Pacífica. Verdura fresca de verdad para los que pueden pagar algo mejor que el pienso.',
+      prod: ['verdura fresca', 'algas comestibles'], act: ['su torre de cultivo en Pacífica', 'un invernadero en Rancho Coronado'],
+      riv: ['cntb', 'biot'], rivx: [], beta: 0.6, xb: 0, idio: 0.04, p0: 31, color: '#3fae5a', glyph: 'HP'
+    },
+    {
+      id: 'crzn', tk: 'CRZN', name: 'Cruz Neón Seguros', short: 'Cruz Neón', ex: 'AME', sector: 'finanzas',
+      sede: 'Night City', jefe: 'Un ex actuario de Trauma Team', rostro: 'Un vendedor de seguros que sonríe demasiado', emp: 'Unos cientos', barrio: 'Charter Hill',
+      desc: 'Seguros contra robo, incendio y ciberpsicosis del vecino. Cubre todo menos lo que te termina pasando. Gana cuando la ciudad está tranquila.',
+      prod: ['seguros de vida', 'pólizas contra robo'], act: ['sus oficinas de Charter Hill', 'un call center en Nuevo Westbrook'],
+      riv: ['tti'], rivx: [], beta: 0.8, xb: 0, idio: 0.05, p0: 40, color: '#2be0e3', glyph: 'CN'
     }
   ];
 
-  const DEFAULT_CFG = { startEd: 2000, fee: 0, ttT: 10, open: true, drift: 2, contagion: true, showPhase: false, ipo: true };
+  const DEFAULT_CFG = { startEd: 2000, fee: 0, ttT: 10, open: true, drift: 2, contagion: true, showPhase: false, ipo: true, plays: true, loanOn: true, loanMax: 0.5, loanRate: 0.015, loanCall: 1, loanFee: 0.1 };
 
   function initialState(opts) {
     opts = opts || {};
@@ -651,7 +708,7 @@
     { id: 'orba', tk: 'ORBA', name: 'Orbital Air', short: 'Orbital Air', ex: 'AME', sector: 'transporte', sede: 'Night City', jefe: 'El directorio de Orbital Air', rostro: 'Una ex astronauta convertida en vendedora', barrio: 'Rancho Coronado',
       desc: 'Vuelos suborbitales y carga a órbita. Promete conectar Night City con la Cristalpalast en menos de una hora.', prod: ['vuelos suborbitales', 'lanzamientos de carga'], act: ['su puerto de lanzamiento en las afueras', 'un hangar en Rancho Coronado'], riv: [], rivx: [], beta: 1.2, xb: 0, idio: 0.1, color: '#9b7cf2', glyph: 'OA' },
     { id: 'dyna', tk: 'DYNA', name: 'Dynalar Technologies', short: 'Dynalar', ex: 'AME', sector: 'ciberware', sede: 'Night City', jefe: 'Un fundador que no sale de su torre', rostro: 'Un atleta con dos brazos de la marca', barrio: 'Nuevo Westbrook',
-      desc: 'Ciberbrazos y prótesis deportivas para los que pueden pagarlas. Crece rápido y se endeuda más rápido todavía.', prod: ['ciberbrazos', 'prótesis deportivas'], act: ['su fábrica de Nuevo Westbrook', 'una clínica en Charter Hill'], riv: ['rklm'], rivx: ['Rocklin Augmentics'], beta: 1.4, xb: 0, idio: 0.11, color: '#e05a8a', glyph: 'DY' },
+      desc: 'Ciberbrazos y prótesis deportivas para los que pueden pagarlas. Crece rápido y se endeuda más rápido todavía.', prod: ['ciberbrazos', 'prótesis deportivas'], act: ['su fábrica de Nuevo Westbrook', 'una clínica en Charter Hill'], riv: ['rkln'], rivx: ['Rocklin Augmentics'], beta: 1.4, xb: 0, idio: 0.11, color: '#e05a8a', glyph: 'DY' },
     { id: 'tsun', tk: 'TSUN', name: 'Tsunami Defense Systems', short: 'Tsunami', ex: 'EXT', sector: 'armas', sede: 'Tokio (Japón)', jefe: 'Un general retirado', rostro: 'Un general retirado con muchas medallas', barrio: 'la antigua zona de combate',
       desc: 'Armamento pesado japonés que se vende a quien pague, sin preguntar de qué lado está.', prod: ['armamento pesado', 'torretas automáticas'], act: ['un campo de pruebas en la antigua zona de combate', 'su planta de Osaka'], riv: [], rivx: ['Militech'], beta: 1.25, xb: 0.1, idio: 0.09, color: '#2bb3a0', glyph: 'TS' },
     { id: 'budg', tk: 'BUDA', name: 'Budget Arms', short: 'Budget Arms', ex: 'AME', sector: 'armas', sede: 'Night City', jefe: 'Un vendedor con mucha labia', rostro: 'Un vendedor con mucha labia', barrio: 'Heywood',
@@ -662,21 +719,22 @@
   const DIV_EVERY = 13;   // dividendos cada trimestre
   /* Dividendo anual: las corpos tranquilas reparten más; las volátiles reinvierten todo. */
   const divYield = c => c.div != null ? Number(c.div) : c.special === 'trauma' ? 0.04 : (c.idio == null ? 0.07 : c.idio) <= 0.05 ? 0.05 : (c.idio == null ? 0.07 : c.idio) <= 0.07 ? 0.02 : 0;
-  const LOAN = { max: 0.5, rate: 0.015, call: 1, back: 0.5, fee: 0.1 };
-  const RUMORS = [
-    { id: 'bar', nombre: 'Un dato de bar', cost: 100, acc: 0.65 },
-    { id: 'contacto', nombre: 'Un contacto adentro de la corpo', cost: 250, acc: 0.8 },
-    { id: 'arreglador', nombre: 'Un arreglador de primera', cost: 500, acc: 0.92 }
-  ];
+  const LOAN = { max: 0.5, rate: 0.015, call: 1, fee: 0.1 };
+  /* Condiciones del préstamo: las define la Mano Negra en Ajustes. */
+  function loanCfg(st) {
+    const c = (st && st.cfg) || {}, n = (v, d) => (v == null || !isFinite(Number(v))) ? d : Number(v);
+    return { on: c.loanOn !== false, max: n(c.loanMax, LOAN.max), rate: n(c.loanRate, LOAN.rate), call: n(c.loanCall, LOAN.call), fee: n(c.loanFee, LOAN.fee) };
+  }
   const ORDER_T = { lim: 'Comprar si baja a', stop: 'Vender si cae a', tp: 'Vender si sube a' };
   const MAX_ORDERS = 6;
   const netWorth = (a, st) => totalValue(a, st);
-  const loanRoom = (a, st) => Math.max(0, round2(LOAN.max * Math.max(0, netWorth(a, st)) - (Number(a.loan) || 0)));
+  const loanRoom = (a, st) => { const L = loanCfg(st); return L.on ? Math.max(0, round2(L.max * Math.max(0, netWorth(a, st)) - (Number(a.loan) || 0))) : 0; };
   function borrow(acc, st, amt) {
     const a = clone(acc || {}); amt = round2(Number(amt));
     if (!(amt > 0)) throw new Error('Poné un monto mayor que cero.');
+    if (!loanCfg(st).on) throw new Error('La Mano Negra cerró los préstamos.');
     const room = loanRoom(a, st);
-    if (amt > room + 1e-9) throw new Error('El arreglador te presta como mucho ' + money(room) + ' más.');
+    if (amt > room + 1e-9) throw new Error('El fixer te presta como mucho ' + money(room) + ' más.');
     a.ed = round2((Number(a.ed) || 0) + amt); a.loan = round2((Number(a.loan) || 0) + amt);
     a.log = [{ t: Date.now(), w: st.week, k: 'P', ed: amt }].concat(a.log || []).slice(0, 80);
     return a;
@@ -688,22 +746,6 @@
     a.ed = round2(a.ed - amt); a.loan = round2(a.loan - amt); if (a.loan < 0.01) a.loan = 0;
     a.log = [{ t: Date.now(), w: st.week, k: 'B', ed: -amt }].concat(a.log || []).slice(0, 80);
     return a;
-  }
-  function buyRumor(acc, st, corpId, tierId) {
-    const a = clone(acc || {}), T = RUMORS.find(r => r.id === tierId), c = st.corps[corpId];
-    if (!T || !c || c.off) throw new Error('Elegí una corpo que cotice y un tipo de rumor.');
-    if (a.rumor && a.rumor.w === st.week + 1) throw new Error('Ya compraste un rumor para esta semana.');
-    if (T.cost > (Number(a.ed) || 0)) throw new Error('No te alcanza: el rumor cuesta ' + money(T.cost) + '.');
-    a.ed = round2(a.ed - T.cost);
-    a.rumor = { w: st.week + 1, id: corpId, tier: T.id, text: '' };
-    a.log = [{ t: Date.now(), w: st.week, k: 'U', id: corpId, ed: -T.cost }].concat(a.log || []).slice(0, 80);
-    return a;
-  }
-  function rumorText(a, st, d, rng) {
-    const r = a.rumor, T = r && RUMORS.find(x => x.id === r.tier), c = r && st.corps[r.id], o = r && d.corps[r.id];
-    if (!T || !c || !o) return '';
-    let up = o.r >= 0; if (rng() > T.acc) up = !up;
-    return T.nombre + ' te sopla que ' + c.short + ' ' + (up ? 'sube' : 'baja') + ' la semana que viene. Acierta más o menos ' + Math.round(T.acc * 100) + ' de cada 100 veces.';
   }
   function addOrder(acc, st, o) {
     const a = clone(acc || {}), c = st.corps[o.id];
@@ -745,12 +787,13 @@
       } catch (e) { L({ k: 'Z', id: o.id, q: o.q, ed: 0, note: e.message }); }
     }
     a.orders = keep;
+    const LC = loanCfg(st);
     if (a.loan > 0) {
-      const i = round2(a.loan * LOAN.rate);
+      const i = round2(a.loan * LC.rate);
       a.loan = round2(a.loan + i);   // el interés no se anota en movimientos: se ve en la deuda
       const gross = a.ed + holdingsValue(a, st), net = gross - a.loan;
-      if (a.loan > LOAN.call * Math.max(0, net)) {
-        let need = Math.max(0, a.loan - LOAN.back * Math.max(0, net)), fee = round2(need * LOAN.fee), paid = 0;
+      if (a.loan > LC.call * Math.max(0, net)) {
+        let need = Math.max(0, a.loan - LC.max * Math.max(0, net)), fee = round2(need * LC.fee), paid = 0;
         const sells = Object.keys(a.pos).filter(k => a.pos[k].q > 0 && st.corps[k] && !st.corps[k].off).sort((x, y) => a.pos[y].q * st.corps[y].price - a.pos[x].q * st.corps[x].price);
         for (const k of sells) {
           if (a.ed >= need + fee) break;
@@ -851,7 +894,7 @@
 
   Object.assign(NC, {
     PLAYS, PLAY_OUT, PLAY_CAP, EVT_LV, playDV, playResult, tableOpts, playIntel,
-    IPO_POOL, isBust, DIV_EVERY, divYield, LOAN, RUMORS, ORDER_T, MAX_ORDERS, loanRoom, borrow, repay, buyRumor, rumorText, addOrder, settleAccount,
+    IPO_POOL, isBust, DIV_EVERY, divYield, LOAN, loanCfg, ORDER_T, MAX_ORDERS, loanRoom, borrow, repay, addOrder, settleAccount,
     makeRng, d60, pick, clamp, round2, clone,
     TUNE, BANDS, band, intensity, baseReturn, corpShock,
     PHASES, EVENTS, phaseMod, stepPhase, contagion, nextVol, vixOf,
