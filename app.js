@@ -436,13 +436,24 @@
     const s = slides[(S.teleI || 0) % slides.length];
     return '<section id="tele-news" class="tele-news"><div class="tag">' + esc(s.tag) + '</div><h2>' + esc(s.title) + '</h2><p>' + esc(s.body) + '</p><small class="sub">' + (((S.teleI || 0) % slides.length) + 1) + ' de ' + slides.length + '</small></section>';
   }
+  /* Si las corpos no entran en pantalla, la lista baja sola, despacio y en loop. */
+  function teleRoll() {
+    const box = $('.tele-list'), roll = $('.tl-roll'); if (!box || !roll) return;
+    requestAnimationFrame(() => {
+      const one = roll.scrollHeight / 2, fits = one <= box.clientHeight;
+      roll.classList.toggle('on', !fits); box.classList.toggle('fit', fits);
+      roll.style.animationDuration = Math.max(20, Number(roll.style.getPropertyValue('--n')) * 3) + 's';
+    });
+  }
   function viewTele() {
     const m = S.market, s = lastSum();
     if (S.weekN !== m.week) selectWeek(m.week);
     let h = '<div class="tele-top"><div><b>Bolsa de Night City</b><span>Semana ' + m.week + ' · ' + esc(NC.fechaLarga(NC.weekDate(m.start, m.week))) + '</span></div><a class="btn sm ghost" href="#mercado">Salir</a></div>';
     h += '<div class="tele-ix">' + NC.EX_IDS.map(id => { const e = m.ex[id], X = NC.EXCHANGES[id], R = s && s[id] ? s[id].R : 0; return '<div class="ix"><span class="ix-n">' + esc(X.idx) + '</span><span class="ix-x">' + esc(X.nombre) + '</span><b class="num">' + esc(NC.num2(e.level)) + '</b><span class="chg ' + cls(R) + '">' + esc(NC.pct(R)) + '</span></div>'; }).join('') + '</div>';
-    const rows = m.order.filter(k => m.corps[k]).map(k => { const c = m.corps[k], r = c.off ? 0 : weekChange(c); return { c, r }; }).sort((a, b) => b.r - a.r);
-    h += '<div class="tele-body">' + teleNews() + '<section class="tele-list">' + rows.map(z => '<div class="tl"><span class="tk">' + emblem(z.c, 22) + esc(z.c.short) + '</span><b class="num">' + (z.c.bankrupt ? 'Quebró' : esc(NC.money(z.c.price))) + '</b><span class="chg ' + cls(z.r) + '">' + esc(NC.pct(z.r)) + '</span></div>').join('') + '</section></div>';
+    const rows = m.order.filter(k => m.corps[k] && !m.corps[k].off).map(k => { const c = m.corps[k]; return { c, r: weekChange(c) }; }).sort((a, b) => b.r - a.r);
+    const list = rows.map(z => '<div class="tl"><span class="tk">' + emblem(z.c, 22) + esc(z.c.short) + '</span><b class="num">' + esc(NC.money(z.c.price)) + '</b><span class="chg ' + cls(z.r) + '">' + esc(NC.pct(z.r)) + '</span></div>').join('');
+    /* la lista va dos veces seguidas: así el desplazamiento da la vuelta sin saltos */
+    h += '<div class="tele-body">' + teleNews() + '<section class="tele-list" aria-label="Cotizaciones de todas las corpos"><div class="tl-roll" style="--n:' + rows.length + '">' + list + '<div class="tl-dup" aria-hidden="true">' + list + '</div></div></section></div>';
     const tick = rows.map(z => '<span>' + esc(z.c.tk) + ' <b>' + esc(NC.num2(z.c.price)) + '</b> <i class="' + cls(z.r) + '">' + esc(NC.pct(z.r)) + '</i></span>').join('');
     h += '<div class="tele-tape" aria-hidden="true"><div>' + tick + tick + '</div></div>';
     return h;
@@ -1029,6 +1040,7 @@
     document.body.classList.toggle('tele', S.tab === 'tele' && !!S.market);
     main.innerHTML = h;
     if (keep) formRestore(main, keep);
+    if (S.tab === 'tele') teleRoll();
     renderSheet();
     mountCharts();
   }
