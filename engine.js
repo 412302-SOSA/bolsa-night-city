@@ -332,7 +332,7 @@
     }
   ];
 
-  const DEFAULT_CFG = { startEd: 2000, fee: 0, ttT: 10, open: true, drift: 2, contagion: true, showPhase: false };
+  const DEFAULT_CFG = { startEd: 2000, fee: 0, ttT: 10, open: true, drift: 2, contagion: true, showPhase: false, ipo: true };
 
   function initialState(opts) {
     opts = opts || {};
@@ -472,10 +472,21 @@
       o.prev = c.price;
       o.price = Math.max(MIN_PRICE, round2(c.price * (1 + o.r)));
       o.r = o.price / o.prev - 1;
+      if (isBust(c, o.price)) o.bust = true;
+    }
+    /* salida a bolsa: de vez en cuando entra una corpo nueva (más seguido si alguna acaba de quebrar) */
+    let ipo = null;
+    if (cfg.ipo !== false) {
+      const pool = IPO_POOL.filter(x => !state.corps[x.id]);
+      const recent = (state.order || []).some(k => state.corps[k] && state.corps[k].bankrupt && week - state.corps[k].bankrupt <= 8);
+      if (pool.length && rng() < (opts.forceIpo ? 1 : recent ? 0.25 : 0.03)) {
+        const x = pick(rng, pool);
+        ipo = { id: x.id, price: round2(20 + rng() * 60) };
+      }
     }
     return {
       week, date: weekDate(state.start, week), seed: rng.seed, newsSeed: Math.floor(rng() * 4294967296), ttT: cfg.ttT,
-      ex, corps, faction, links, edited: false
+      ex, corps, faction, links, ipo, edited: false
     };
   }
 
@@ -532,7 +543,18 @@
       const c = s.corps[id]; if (!c) continue;
       undo.prices[id] = c.price;
       if (d.corps[id]) c.price = Math.max(MIN_PRICE, Number(d.corps[id].price) || MIN_PRICE);
+      if (d.corps[id] && !c.off && isBust(c, c.price)) {       // quiebra: la acción pasa a valer cero
+        c.off = true; c.bankrupt = d.week; c.price = 0;
+        (undo.bust = undo.bust || []).push(id);
+      }
       c.hist.push(c.price);
+    }
+    if (d.ipo && !s.corps[d.ipo.id]) {
+      const x = IPO_POOL.find(z => z.id === d.ipo.id);
+      if (x) {
+        s.corps[x.id] = Object.assign(clone(x), { price: d.ipo.price, p0: d.ipo.price, hist: [d.ipo.price], listed: d.week, ipo: d.week });
+        s.order.push(x.id); undo.ipo = x.id;
+      }
     }
     s.week = d.week;
     s.sum.push(summaryOf(d));
@@ -542,6 +564,8 @@
   function undoWeek(state, undo) {
     const s = clone(state);
     if (!s.week) return s;
+    if (undo && undo.ipo && s.corps[undo.ipo]) { delete s.corps[undo.ipo]; s.order = s.order.filter(k => k !== undo.ipo); }
+    for (const id of (undo && undo.bust) || []) if (s.corps[id]) { s.corps[id].off = false; delete s.corps[id].bankrupt; }
     for (const id of EX_IDS) {
       const e = s.ex[id], u = undo && undo.ex && undo.ex[id];
       if (!e) continue;
@@ -570,7 +594,7 @@
     for (const id in pos) { const c = state.corps[id]; if (c && pos[id] && pos[id].q > 0) v += pos[id].q * c.price; }
     return round2(v);
   }
-  const totalValue = (acc, state) => round2((Number(acc && acc.ed) || 0) + holdingsValue(acc, state));
+  const totalValue = (acc, state) => round2((Number(acc && acc.ed) || 0) + holdingsValue(acc, state) - (Number(acc && acc.loan) || 0));
 
   /* Ejecuta una orden a mercado sobre una copia de la cuenta. */
   function trade(acc, state, corpId, side, qty, by) {
@@ -615,6 +639,136 @@
     return (v > 0.00001 ? '+' : v < -0.00001 ? '−' : '') + s + ' %';
   };
   const pctAbs = (r, digits) => Math.abs((Number(r) || 0) * 100).toFixed(digits == null ? 1 : digits).replace('.', ',') + ' %';
+
+  /* ---------------- quiebras y salidas a bolsa ---------------- */
+  /* Quiebra si la acción perdió el 95 % de su precio de estreno. Las facciones de Arasaka no quiebran: la familia se cubre. */
+  const isBust = (c, price) => !c.faction && price <= Math.max(1, 0.05 * (Number(c.p0) || (c.hist && c.hist[0]) || 0));
+  const IPO_POOL = [
+    { id: 'kang', tk: 'KTAO', name: 'Kang Tao', short: 'Kang Tao', ex: 'EXT', sector: 'armas', sede: 'Shanghái (China)', jefe: 'El consejo de Kang Tao', rostro: 'Una vocera que nunca da su nombre', barrio: 'Pequeña China',
+      desc: 'Fabricante chino de armas inteligentes que quiere un pie firme en Night City. Sus balas doblan esquinas; sus abogados, también.', prod: ['armas inteligentes', 'balas guiadas'], act: ['un depósito en Pequeña China', 'su planta de Shanghái'], riv: [], rivx: ['Militech', 'Arasaka'], beta: 1.3, xb: 0.1, idio: 0.09, color: '#d4a017', glyph: 'KT' },
+    { id: 'kiro', tk: 'KIRO', name: 'Kiroshi Optics', short: 'Kiroshi', ex: 'EXT', sector: 'ciberware', sede: 'Tokio (Japón)', jefe: 'La dirección de Kiroshi', rostro: 'Un ingeniero con ojos de catálogo', barrio: 'el antiguo barrio japonés',
+      desc: 'Ciberópticas japonesas de gama alta. Medio Night City mira el mundo a través de sus lentes.', prod: ['ciberópticas', 'implantes oculares'], act: ['su clínica de implantes en el antiguo barrio japonés', 'su laboratorio de Tokio'], riv: [], rivx: ['la competencia barata'], beta: 1.1, xb: 0.1, idio: 0.08, color: '#4fa3e0', glyph: 'KI' },
+    { id: 'orba', tk: 'ORBA', name: 'Orbital Air', short: 'Orbital Air', ex: 'AME', sector: 'transporte', sede: 'Night City', jefe: 'El directorio de Orbital Air', rostro: 'Una ex astronauta convertida en vendedora', barrio: 'Rancho Coronado',
+      desc: 'Vuelos suborbitales y carga a órbita. Promete conectar Night City con la Cristalpalast en menos de una hora.', prod: ['vuelos suborbitales', 'lanzamientos de carga'], act: ['su puerto de lanzamiento en las afueras', 'un hangar en Rancho Coronado'], riv: [], rivx: [], beta: 1.2, xb: 0, idio: 0.1, color: '#9b7cf2', glyph: 'OA' },
+    { id: 'dyna', tk: 'DYNA', name: 'Dynalar Technologies', short: 'Dynalar', ex: 'AME', sector: 'ciberware', sede: 'Night City', jefe: 'Un fundador que no sale de su torre', rostro: 'Un atleta con dos brazos de la marca', barrio: 'Nuevo Westbrook',
+      desc: 'Ciberbrazos y prótesis deportivas para los que pueden pagarlas. Crece rápido y se endeuda más rápido todavía.', prod: ['ciberbrazos', 'prótesis deportivas'], act: ['su fábrica de Nuevo Westbrook', 'una clínica en Charter Hill'], riv: ['rklm'], rivx: ['Rocklin Augmentics'], beta: 1.4, xb: 0, idio: 0.11, color: '#e05a8a', glyph: 'DY' },
+    { id: 'tsun', tk: 'TSUN', name: 'Tsunami Defense Systems', short: 'Tsunami', ex: 'EXT', sector: 'armas', sede: 'Tokio (Japón)', jefe: 'Un general retirado', rostro: 'Un general retirado con muchas medallas', barrio: 'la antigua zona de combate',
+      desc: 'Armamento pesado japonés que se vende a quien pague, sin preguntar de qué lado está.', prod: ['armamento pesado', 'torretas automáticas'], act: ['un campo de pruebas en la antigua zona de combate', 'su planta de Osaka'], riv: [], rivx: ['Militech'], beta: 1.25, xb: 0.1, idio: 0.09, color: '#2bb3a0', glyph: 'TS' },
+    { id: 'budg', tk: 'BUDA', name: 'Budget Arms', short: 'Budget Arms', ex: 'AME', sector: 'armas', sede: 'Night City', jefe: 'Un vendedor con mucha labia', rostro: 'Un vendedor con mucha labia', barrio: 'Heywood',
+      desc: 'Pistolas baratas que a veces disparan. El arma favorita de los que no tienen otra.', prod: ['pistolas baratas', 'munición de dudosa calidad'], act: ['su taller de Heywood', 'un depósito en la zona industrial de Heywood'], riv: [], rivx: ['Militech'], beta: 1.5, xb: 0, idio: 0.12, color: '#b08850', glyph: 'BA' }
+  ];
+
+  /* ---------------- economía de las cuentas ---------------- */
+  const DIV_EVERY = 13;   // dividendos cada trimestre
+  /* Dividendo anual: las corpos tranquilas reparten más; las volátiles reinvierten todo. */
+  const divYield = c => c.div != null ? Number(c.div) : c.special === 'trauma' ? 0.04 : (c.idio == null ? 0.07 : c.idio) <= 0.05 ? 0.05 : (c.idio == null ? 0.07 : c.idio) <= 0.07 ? 0.02 : 0;
+  const LOAN = { max: 0.5, rate: 0.015, call: 1, back: 0.5, fee: 0.1 };
+  const RUMORS = [
+    { id: 'bar', nombre: 'Un dato de bar', cost: 100, acc: 0.65 },
+    { id: 'contacto', nombre: 'Un contacto adentro de la corpo', cost: 250, acc: 0.8 },
+    { id: 'arreglador', nombre: 'Un arreglador de primera', cost: 500, acc: 0.92 }
+  ];
+  const ORDER_T = { lim: 'Comprar si baja a', stop: 'Vender si cae a', tp: 'Vender si sube a' };
+  const MAX_ORDERS = 6;
+  const netWorth = (a, st) => totalValue(a, st);
+  const loanRoom = (a, st) => Math.max(0, round2(LOAN.max * Math.max(0, netWorth(a, st)) - (Number(a.loan) || 0)));
+  function borrow(acc, st, amt) {
+    const a = clone(acc || {}); amt = round2(Number(amt));
+    if (!(amt > 0)) throw new Error('Poné un monto mayor que cero.');
+    const room = loanRoom(a, st);
+    if (amt > room + 1e-9) throw new Error('El arreglador te presta como mucho ' + money(room) + ' más.');
+    a.ed = round2((Number(a.ed) || 0) + amt); a.loan = round2((Number(a.loan) || 0) + amt);
+    a.log = [{ t: Date.now(), w: st.week, k: 'P', ed: amt }].concat(a.log || []).slice(0, 80);
+    return a;
+  }
+  function repay(acc, st, amt) {
+    const a = clone(acc || {}); amt = round2(Math.min(Number(amt), Number(a.loan) || 0));
+    if (!(amt > 0)) throw new Error('No tenés deuda para devolver.');
+    if (amt > (Number(a.ed) || 0) + 1e-9) throw new Error('No te alcanza el efectivo: tenés ' + money(a.ed) + '.');
+    a.ed = round2(a.ed - amt); a.loan = round2(a.loan - amt); if (a.loan < 0.01) a.loan = 0;
+    a.log = [{ t: Date.now(), w: st.week, k: 'B', ed: -amt }].concat(a.log || []).slice(0, 80);
+    return a;
+  }
+  function buyRumor(acc, st, corpId, tierId) {
+    const a = clone(acc || {}), T = RUMORS.find(r => r.id === tierId), c = st.corps[corpId];
+    if (!T || !c || c.off) throw new Error('Elegí una corpo que cotice y un tipo de rumor.');
+    if (a.rumor && a.rumor.w === st.week + 1) throw new Error('Ya compraste un rumor para esta semana.');
+    if (T.cost > (Number(a.ed) || 0)) throw new Error('No te alcanza: el rumor cuesta ' + money(T.cost) + '.');
+    a.ed = round2(a.ed - T.cost);
+    a.rumor = { w: st.week + 1, id: corpId, tier: T.id, text: '' };
+    a.log = [{ t: Date.now(), w: st.week, k: 'U', id: corpId, ed: -T.cost }].concat(a.log || []).slice(0, 80);
+    return a;
+  }
+  function rumorText(a, st, d, rng) {
+    const r = a.rumor, T = r && RUMORS.find(x => x.id === r.tier), c = r && st.corps[r.id], o = r && d.corps[r.id];
+    if (!T || !c || !o) return '';
+    let up = o.r >= 0; if (rng() > T.acc) up = !up;
+    return T.nombre + ' te sopla que ' + c.short + ' ' + (up ? 'sube' : 'baja') + ' la semana que viene. Acierta más o menos ' + Math.round(T.acc * 100) + ' de cada 100 veces.';
+  }
+  function addOrder(acc, st, o) {
+    const a = clone(acc || {}), c = st.corps[o.id];
+    const px = round2(Number(o.px)), q = Math.floor(Number(o.q));
+    if (!c || c.off) throw new Error('Esa corpo no cotiza.');
+    if (!ORDER_T[o.type]) throw new Error('Tipo de orden desconocido.');
+    if (!(px > 0) || !(q > 0)) throw new Error('Poné un precio y una cantidad mayores que cero.');
+    a.orders = (a.orders || []).slice();
+    if (a.orders.length >= MAX_ORDERS) throw new Error('Podés tener hasta ' + MAX_ORDERS + ' órdenes a la vez.');
+    a.orders.push({ id: o.id, type: o.type, px, q, t: Date.now(), w: st.week });
+    return a;
+  }
+  /* Cierre de semana de una cuenta: quiebras, dividendos, órdenes automáticas, intereses y cobradores. */
+  function settleAccount(acc, st, d) {
+    let a = clone(acc || {});
+    a.ed = Number(a.ed) || 0; a.pos = a.pos || {}; a.log = a.log || [];
+    const w = st.week, notes = [], L = (x) => { a.log.unshift(Object.assign({ t: Date.now(), w }, x)); };
+    for (const k in a.pos) {
+      const c = st.corps[k], p = a.pos[k];
+      if (c && c.bankrupt === w && p && p.q > 0) { L({ k: 'Q', id: k, q: p.q, ed: 0 }); a.pos[k] = { q: 0, c: 0 }; notes.push({ k: 'bust', id: k }); }
+    }
+    if (w % DIV_EVERY === 0) for (const k in a.pos) {
+      const c = st.corps[k], p = a.pos[k];
+      if (!c || c.off || !p || !(p.q > 0)) continue;
+      const amt = round2(p.q * c.price * divYield(c) / 4);
+      if (amt >= 0.01) { a.ed = round2(a.ed + amt); L({ k: 'D', id: k, q: p.q, ed: amt }); }
+    }
+    const keep = [];
+    for (const o of a.orders || []) {
+      const c = st.corps[o.id];
+      if (!c || c.off) { L({ k: 'Z', id: o.id, q: o.q, ed: 0, note: 'La corpo dejó de cotizar' }); continue; }
+      const hit = o.type === 'lim' ? c.price <= o.px : o.type === 'stop' ? c.price <= o.px : c.price >= o.px;
+      if (!hit) { keep.push(o); continue; }
+      try {
+        const side = o.type === 'lim' ? 'C' : 'V';
+        const have = (a.pos[o.id] && a.pos[o.id].q) || 0;
+        const q = side === 'V' ? Math.min(o.q, have) : o.q;
+        a = trade(a, st, o.id, side, q, null); a.log[0].auto = true;
+      } catch (e) { L({ k: 'Z', id: o.id, q: o.q, ed: 0, note: e.message }); }
+    }
+    a.orders = keep;
+    if (a.loan > 0) {
+      const i = round2(a.loan * LOAN.rate);
+      a.loan = round2(a.loan + i);   // el interés no se anota en movimientos: se ve en la deuda
+      const gross = a.ed + holdingsValue(a, st), net = gross - a.loan;
+      if (a.loan > LOAN.call * Math.max(0, net)) {
+        let need = Math.max(0, a.loan - LOAN.back * Math.max(0, net)), fee = round2(need * LOAN.fee), paid = 0;
+        const sells = Object.keys(a.pos).filter(k => a.pos[k].q > 0 && st.corps[k] && !st.corps[k].off).sort((x, y) => a.pos[y].q * st.corps[y].price - a.pos[x].q * st.corps[x].price);
+        for (const k of sells) {
+          if (a.ed >= need + fee) break;
+          const c = st.corps[k], q = Math.min(a.pos[k].q, Math.ceil((need + fee - a.ed) / c.price));
+          const avg = a.pos[k].c / a.pos[k].q;
+          a.ed = round2(a.ed + q * c.price); a.pos[k] = { q: a.pos[k].q - q, c: round2(a.pos[k].c - avg * q) };
+          if (a.pos[k].q === 0) a.pos[k].c = 0;
+        }
+        paid = round2(Math.min(a.ed, need + fee));
+        a.ed = round2(a.ed - paid);
+        a.loan = round2(Math.max(0, a.loan - Math.max(0, paid - fee)));
+        L({ k: 'M', ed: -paid, note: 'Los cobradores vendieron lo necesario y se quedaron con ' + money(fee) + ' de comisión' });
+        notes.push({ k: 'margin', paid });
+      }
+    }
+    if (a.log.length > 80) a.log.length = 80;
+    return { a, notes };
+  }
 
   /* ---------------- la mesa: jugadas de los jugadores y eventos de la partida ---------------- */
   /* Tirada de Cyberpunk RED: ESTADÍSTICA + Habilidad + 1d10 (+ Suerte) contra una dificultad (DV). */
@@ -697,6 +851,7 @@
 
   Object.assign(NC, {
     PLAYS, PLAY_OUT, PLAY_CAP, EVT_LV, playDV, playResult, tableOpts, playIntel,
+    IPO_POOL, isBust, DIV_EVERY, divYield, LOAN, RUMORS, ORDER_T, MAX_ORDERS, loanRoom, borrow, repay, buyRumor, rumorText, addOrder, settleAccount,
     makeRng, d60, pick, clamp, round2, clone,
     TUNE, BANDS, band, intensity, baseReturn, corpShock,
     PHASES, EVENTS, phaseMod, stepPhase, contagion, nextVol, vixOf,

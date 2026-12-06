@@ -537,6 +537,17 @@
     gancho: 'Netwatch sigue el rastro de quien intentó hackear {bolsa}: {nombre} tiene un agente vestido de gris siguiéndole los pasos.'
   };
 
+  const QUIEBRA = [
+    ['{Corp} se declara en quiebra', '{Jefe} firmó los papeles a la madrugada y salió por la puerta de atrás. Las acciones dejan de cotizar: los que tenían papeles de {corp} se quedaron con un lindo recuerdo.'],
+    ['Se apagan las luces en {corp}', 'Los acreedores ya se reparten los muebles de {act}. Si tenías acciones de {corp}, enmarcalas: es lo único que vas a poder hacer con ellas.']
+  ];
+  const PJ = {
+    buy: ['Un inversor misterioso se cargó {monto} en acciones de {corp}. En Charter Hill ya le dicen «la ballena».', 'Alguien entró a comprar {corp} como si supiera algo: {monto} de un saque. Los corredores tomaron nota.'],
+    sell: ['Alguien se desprendió de {monto} en papeles de {corp} de una sola vez. ¿Sabe algo que nosotros no?', 'Venta grande de {corp}: {monto} salieron por la puerta. Nadie dice quién, pero todos miran.'],
+    hot: ['Un saludo a {nombre}, que según nuestras fuentes la está levantando con pala: {pct} en una semana. Invitá algo, chumba.', 'Mención especial para {nombre}: {pct} en siete días. O tiene un don, o tiene un contacto. Apostamos por lo segundo.'],
+    cold: ['Un abrazo a {nombre}, que esta semana perdió {pct}. El mercado da y el mercado quita.', 'Fuerza, {nombre}: {pct} en una semana. Dicen que en Heywood hay buenos fideos baratos.']
+  };
+
   /* ---------------- cierre ---------------- */
   const OUTRO = [
     'Eso es todo por hoy. Mantené los implantes cargados, la tarjeta de Trauma Team al día y las manos lejos de las acciones que no entendés. Soy {ancla}, esto fue Bolsa al Rojo Vivo. ¡Nos vemos la semana que viene, Night City!',
@@ -637,6 +648,18 @@
       }
     }
 
+    /* 0b. quiebras y salidas a bolsa */
+    for (const k of Object.keys(d.corps)) {
+      if (!d.corps[k].bust || !state.corps[k]) continue;
+      evCorps.add(k);
+      out.items.push(Object.assign({ k: 'bust', id: k, tag: 'Quiebra · ' + state.corps[k].tk }, T(pick(rng, QUIEBRA), corpCtx(k))));
+    }
+    if (d.ipo) {
+      const x = (NC.IPO_POOL || []).find(z => z.id === d.ipo.id);
+      if (x) out.items.push({ k: 'ipo', tag: 'Salida a bolsa · ' + x.tk, title: x.short + ' toca la campana en ' + conArt(x.ex).replace(/^el /, 'el ').replace(/^la /, 'la '),
+        body: x.desc + ' Arranca a cotizar la semana que viene a ' + NC.money(d.ipo.price) + ' por acción.' });
+    }
+
     /* 1. titulares de cada bolsa + lectura técnica (La Vela comenta una o dos bolsas por semana) */
     const ids = NC.EX_IDS.filter(id => d.ex[id] && E[id]);
     const ROUTINE = new Set(['rango', 'tend_up', 'tend_down']);
@@ -670,7 +693,7 @@
 
     /* 3. corpos que se movieron */
     const featured = new Set();
-    const cand = Object.keys(d.corps).filter(k => state.corps[k] && state.corps[k].special !== 'trauma' && !evCorps.has(k))
+    const cand = Object.keys(d.corps).filter(k => state.corps[k] && state.corps[k].special !== 'trauma' && !evCorps.has(k) && !d.corps[k].bust)
       .map(k => ({ k, o: d.corps[k], c: state.corps[k] }))
       .filter(z => !z.c.faction || Math.abs(z.o.r) >= 0.08)
       .map(z => Object.assign(z, { score: Math.abs(z.o.r) + ((z.o.n <= 6 || z.o.n >= 55) ? 0.03 : 0) }))
@@ -737,6 +760,19 @@
       else jug.push(fill(pick(rng, JUG[r.mod > 0 ? 'up' : 'down']), ctx, rng));
     }
     if (jug.length) out.items.push({ k: 'jug', tag: 'Movidas en las sombras', title: 'Alguien mueve los hilos', body: jug.slice(0, 4).join(' ') });
+
+    /* 5c. dividendos y lo que hicieron los inversores de la mesa */
+    if (NC.DIV_EVERY && d.week % NC.DIV_EVERY === 0) {
+      const pay = Object.keys(d.corps).filter(k => state.corps[k] && !d.corps[k].bust && NC.divYield(state.corps[k]) > 0)
+        .map(k => ({ c: state.corps[k], amt: d.corps[k].price * NC.divYield(state.corps[k]) / 4 })).sort((a, b) => b.amt / b.c.price - a.amt / a.c.price);
+      if (pay.length) out.items.push({ k: 'div', tag: 'Temporada de dividendos', title: 'Las corpos reparten',
+        body: 'Fin de trimestre: las corpos tranquilas pagan a sus accionistas. ' + pay.slice(0, 5).map(z => z.c.short + ' paga ' + NC.money(z.amt) + ' por acción').join('; ') + '. Lo cobran los que tengan papeles al cierre de esta semana.' });
+    }
+    const pj = table.pj || {}, pjs = [];
+    for (const wh of (pj.whales || []).slice(0, 2)) pjs.push(fill(pick(rng, PJ[wh.side === 'V' ? 'sell' : 'buy']), Object.assign({}, base, { corp: wh.corp, monto: NC.money(wh.ed) }), rng));
+    if (pj.hot) pjs.push(fill(pick(rng, PJ.hot), Object.assign({}, base, { nombre: pj.hot.name, pct: NC.pct(pj.hot.r) }), rng));
+    if (pj.cold) pjs.push(fill(pick(rng, PJ.cold), Object.assign({}, base, { nombre: pj.cold.name, pct: NC.pct(pj.cold.r) }), rng));
+    if (pjs.length) out.items.push({ k: 'pj', tag: 'Rumores del parqué', title: 'Los que mueven la plata', body: pjs.join(' ') });
 
     /* 6. impacto en la calle */
     const st = [];

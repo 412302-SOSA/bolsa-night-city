@@ -18,6 +18,10 @@ Cada semana tira 1d60 por bolsa, mueve los precios según un ciclo tipo Wyckoff 
 - **Jugadas de los jugadores.** Desde «Mi cuenta», cada jugador manda una jugada por semana con su tirada de Cyberpunk RED (estadística + habilidad + 1d10 + Suerte). La Mano Negra la aprueba en Mano Negra → Semana y se aplica al tirar la semana. Hay cuatro: mover una bolsa, hackearla, leer una bolsa y auditar una corpo. Las reglas completas están en la pestaña Reglas.
 - **Eventos de la partida.** La Mano Negra carga lo que pasó en la sesión (a qué corpo o bolsa le pega y qué tan fuerte). Mueve los precios y sale como «Último momento» en el noticiero.
 
+## Economía
+
+Dividendos cada 13 semanas, órdenes automáticas (comprar si baja, vender si cae o si sube), préstamos del arreglador con cobradores, rumores pagos, quiebras y salidas a bolsa de corpos nuevas. Todo se calcula cuando la Mano Negra publica la semana; el detalle está en la pestaña Reglas.
+
 ## Usuarios: `usuarios.txt`
 
 Cada línea es `usuario:contraseña:rol`, con rol `mano` (la Mano Negra, admin) o `jugador`. Las líneas con `#` se ignoran.

@@ -27,7 +27,7 @@
     ojoNo: '<path d="M3 3l18 18M10.6 5.1A10.6 10.6 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2M6.6 6.6C3.9 8.4 2 12 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/>'
   };
   const icon = k => '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + IC[k] + '</svg>';
-  const LOGK = { C: 'Compra', V: 'Venta', A: 'Ajuste de la Mano Negra', X: 'Apertura de cuenta', R: 'Reinicio' };
+  const LOGK = { C: 'Compra', V: 'Venta', A: 'Ajuste de la Mano Negra', X: 'Apertura de cuenta', R: 'Reinicio', D: 'Dividendo', P: 'Préstamo', B: 'Devolución del préstamo', I: 'Interés del préstamo', M: 'Cobradores', Q: 'Quiebra', U: 'Rumor', Z: 'Orden cancelada' };
   const PUBLIC_EV = new Set(['tend_up', 'tend_down', 'pullback', 'correccion', 'rebote', 'gato', 'cisne', 'giro']);
 
   const S = {
@@ -416,6 +416,13 @@
       li.push('<li>Tu cuenta ' + (dv >= 0 ? 'ganó' : 'perdió') + ' <b class="' + cls(dv) + '">' + esc(NC.money(Math.abs(dv))) + '</b> (' + esc(NC.pct(r)) + '): ahora vale ' + esc(NC.money(v)) + '.</li>');
       const mine = Object.keys(a.pos || {}).filter(k => a.pos[k] && a.pos[k].q > 0 && m.corps[k]).map(k => { const c = m.corps[k], p0 = priceAgo(c, wk); return { c, r: p0 ? c.price / p0 - 1 : 0 }; }).sort((x, y) => Math.abs(y.r) - Math.abs(x.r));
       if (mine.length && mine[0].r) li.push('<li>De lo tuyo, lo que más se movió fue <b>' + esc(mine[0].c.short) + '</b>: <span class="' + cls(mine[0].r) + '">' + esc(NC.pct(mine[0].r)) + '</span>.</li>');
+      const since = (a.log || []).filter(l => l.w >= (seen.w || 0) && l.w <= m.week);
+      const div = since.filter(l => l.k === 'D').reduce((x, l) => x + (l.ed || 0), 0);
+      if (div > 0) li.push('<li>Cobraste <b class="up">' + esc(NC.money(div)) + '</b> de dividendos.</li>');
+      const auto = since.filter(l => l.auto).length;
+      if (auto) li.push('<li>Se ' + (auto === 1 ? 'ejecutó 1 orden automática' : 'ejecutaron ' + auto + ' órdenes automáticas') + '.</li>');
+      if (since.some(l => l.k === 'M')) li.push('<li class="down">Pasaron los cobradores del arreglador por tu cuenta.</li>');
+      if (since.some(l => l.k === 'Q')) li.push('<li class="down">Quebró una corpo en la que tenías acciones.</li>');
       if (a.play && a.play.w === m.week && a.play.st) li.push('<li>Tu jugada de la semana ' + m.week + (a.play.st === 'ok' ? ' se aplicó.' : a.play.st === 'no' ? ' fue rechazada por la Mano Negra.' : ' no llegó a aprobarse.') + '</li>');
     }
     const all = m.order.filter(k => m.corps[k] && !m.corps[k].off).map(k => { const c = m.corps[k], p0 = priceAgo(c, wk); return { c, r: p0 ? c.price / p0 - 1 : 0 }; }).sort((x, y) => y.r - x.r);
@@ -443,7 +450,9 @@
 
   function intelBanner() {
     const id = myAccId(), a = id && S.accounts[id];
-    return a && a.intel && a.intel.w === S.market.week + 1 && a.intel.text ? '<p class="intel">' + esc(a.intel.text) + '</p>' : '';
+    if (!a) return '';
+    const w = S.market.week + 1;
+    return (a.intel && a.intel.w === w && a.intel.text ? '<p class="intel">' + esc(a.intel.text) + '</p>' : '') + (a.rumor && a.rumor.w === w && a.rumor.text ? '<p class="intel">' + esc(a.rumor.text) + '</p>' : '');
   }
   function viewMercado() {
     const m = S.market, s = lastSum();
@@ -521,6 +530,7 @@
     let h = '<h1 class="h1">' + esc(accName(id, a)) + '</h1><p class="sub">' + (own ? 'Tu cuenta de inversor.' : 'Cuenta manual que seguís desde este navegador. La Mano Negra opera por vos.') + '</p>';
     h += '<div class="kpis"><div class="kpi main"><small>Valor total</small><b class="num">' + esc(NC.money(tot)) + '</b></div>' +
       '<div class="kpi"><small>Ed líquido</small><b class="num">' + esc(NC.money(a.ed)) + '</b></div>' +
+      (a.loan ? '<div class="kpi"><small>Deuda</small><b class="num down">' + esc(NC.money(a.loan)) + '</b></div>' : '') +
       '<div class="kpi"><small>En acciones</small><b class="num">' + esc(NC.money(hv)) + '</b></div>' +
       '<div class="kpi"><small>Ganancia no realizada</small><b class="num ' + cls(pl) + '">' + esc((pl > 0 ? '+' : pl < 0 ? '−' : '') + NC.money(Math.abs(pl))) + '</b></div>' +
       '<div class="kpi"><small>Última semana</small><b class="' + cls(wk) + '">' + esc(NC.pct(wk)) + '</b></div></div>';
@@ -537,7 +547,7 @@
       h += '</tbody></table></div>';
     }
     h += '</div>';
-    if (own) h += playPanel(id, a);
+    if (own) h += playPanel(id, a) + ordersPanel(a) + rumorPanel(a) + loanPanel(a);
     if (own) h += '<div class="panel"><h2 class="h3" style="margin-top:0">Alias</h2><form id="f-alias" class="inline"><input type="text" id="al-in" maxlength="32" value="' + esc(a.alias || '') + '" aria-label="Alias"><button class="btn" type="submit">Guardar</button></form></div>';
     else h += '<div class="btns"><button class="btn ghost" data-act="unfollow">Dejar de seguir esta cuenta</button></div>';
     h += logHTML(a);
@@ -550,7 +560,7 @@
     let h = '<div class="panel"><h2 class="h3" style="margin-top:0">Movimientos</h2><div class="scroll"><table class="tbl stack"><thead><tr><th>Sem.</th><th>Operación</th><th>Corpo</th><th class="r">Títulos</th><th class="r">Precio</th><th class="r">Ed</th></tr></thead><tbody>';
     for (const l of log) {
       const c = l.id && S.market.corps[l.id];
-      h += '<tr><td data-l="Semana">' + (l.w != null ? l.w : '') + '</td><td data-l="Operación">' + esc(LOGK[l.k] || l.k) + (l.by ? ' <span class="pill mn">Mano Negra</span>' : '') + (l.note && l.k === 'A' ? '<br><small class="sub">' + esc(l.note) + '</small>' : '') + '</td><td data-l="Corpo">' + esc(c ? c.tk : (l.id || '')) + '</td><td class="r num" data-l="Títulos">' + (l.q != null ? esc(sign(l.k === 'V' ? -l.q : l.q)) : '') + '</td><td class="r num" data-l="Precio">' + (l.p != null ? esc(NC.num2(l.p)) : '') + '</td><td class="r num ' + cls(l.ed || 0) + '" data-l="Ed">' + (l.ed != null ? esc((l.ed > 0 ? '+' : l.ed < 0 ? '−' : '') + NC.num2(Math.abs(l.ed))) : '') + '</td></tr>';
+      h += '<tr><td data-l="Semana">' + (l.w != null ? l.w : '') + '</td><td data-l="Operación">' + esc(LOGK[l.k] || l.k) + (l.by ? ' <span class="pill mn">Mano Negra</span>' : '') + (l.auto ? ' <span class="pill">automática</span>' : '') + (l.note && /[AMZ]/.test(l.k) ? '<br><small class="sub">' + esc(l.note) + '</small>' : '') + '</td><td data-l="Corpo">' + esc(c ? c.tk : (l.id || '')) + '</td><td class="r num" data-l="Títulos">' + (l.q != null ? esc(sign(l.k === 'V' ? -l.q : l.q)) : '') + '</td><td class="r num" data-l="Precio">' + (l.p != null ? esc(NC.num2(l.p)) : '') + '</td><td class="r num ' + cls(l.ed || 0) + '" data-l="Ed">' + (l.ed != null ? esc((l.ed > 0 ? '+' : l.ed < 0 ? '−' : '') + NC.num2(Math.abs(l.ed))) : '') + '</td></tr>';
     }
     return h + '</tbody></table></div></div>';
   }
@@ -620,7 +630,7 @@
     let h = '<div class="card" role="dialog" aria-modal="true" aria-labelledby="sh-t"><div class="sh-h">' + emblem(c, 56) + '<div><h2 id="sh-t">' + esc(c.short) + '</h2><div class="sub">' + esc(c.tk + ' · ' + (NC.EXCHANGES[c.ex] ? NC.EXCHANGES[c.ex].nombre : '') + (c.off ? ' · cotización suspendida' : '')) + '</div></div><button class="btn sm ghost x" data-act="sheet-close" aria-label="Cerrar">' + icon('x') + '</button></div>';
     h += '<div class="blevel" style="padding:10px 0 0"><span class="big num">' + esc(NC.money(c.price)) + '</span><span class="chg ' + cls(r) + '">' + esc(NC.pct(r)) + ' en la semana</span></div><p class="sub">Desde que cotiza: <span class="' + cls(since) + '">' + esc(NC.pct(since)) + '</span></p>';
     h += '<div class="ph" style="margin-top:8px"><span class="sub">Precio ' + granWord() + '</span>' + granToggle() + '</div>' + fig('sheet-' + k, corpSpec(k, false), 'small');
-    h += '<dl class="facts">' + [['Nombre', c.name], ['Rubro', NC.SECTORS[c.sector] || c.sector], ['Sede', c.sede], ['Funcionario jefe', c.jefe], ['Rostro', c.rostro], ['Empleados', c.emp], ['Perfil de riesgo', risk], ['Rivales', (c.riv || []).map(x => m.corps[x] ? m.corps[x].short : x).concat(c.rivx || []).join(', ')]].filter(f => f[1]).map(f => '<div><dt>' + f[0] + '</dt><dd>' + esc(f[1]) + '</dd></div>').join('') + '</dl>';
+    h += '<dl class="facts">' + [['Nombre', c.name], ['Rubro', NC.SECTORS[c.sector] || c.sector], ['Sede', c.sede], ['Funcionario jefe', c.jefe], ['Rostro', c.rostro], ['Empleados', c.emp], ['Perfil de riesgo', risk], ['Dividendo', c.bankrupt ? 'Quebró en la semana ' + c.bankrupt : NC.divYield(c) > 0 ? Math.round(NC.divYield(c) * 100) + ' % anual, se paga cada ' + NC.DIV_EVERY + ' semanas' : 'No reparte: reinvierte todo'], ['Rivales', (c.riv || []).map(x => m.corps[x] ? m.corps[x].short : x).concat(c.rivx || []).join(', ')]].filter(f => f[1]).map(f => '<div><dt>' + f[0] + '</dt><dd>' + esc(f[1]) + '</dd></div>').join('') + '</dl>';
     if (c.desc) h += '<p>' + esc(c.desc) + '</p>';
     h += tradeBox(k);
     if (isAdmin()) h += '<div class="btns"><button class="btn yel" data-act="corp-edit" data-id="' + esc(k) + '">Editar corpo</button></div>';
@@ -639,7 +649,10 @@
     h += '<div class="seg" role="group" aria-label="Tipo de orden"><button data-act="tf-side" data-id="C" aria-pressed="' + (S.tf.side === 'C') + '">Comprar</button><button data-act="tf-side" data-id="V" aria-pressed="' + (S.tf.side === 'V') + '">Vender</button></div>';
     h += '<label class="f" for="tf-q">Cantidad de títulos</label><div class="qty"><input type="number" id="tf-q" min="1" step="1" inputmode="numeric" value="' + esc(S.tf.q) + '"><button class="btn sm" data-act="tf-max">Máximo</button></div>';
     h += '<p class="tsum" id="tf-sum">' + esc(tradeSummary(k)) + '</p><p class="err" id="tf-err">' + esc(S.tf.err || '') + '</p>';
-    h += '<div class="btns"><button class="btn red" data-act="tf-go" data-id="' + esc(k) + '"' + (S.busy ? ' disabled' : '') + '>' + (S.tf.side === 'C' ? 'Comprar a mercado' : 'Vender a mercado') + '</button></div></div>';
+    h += '<div class="btns"><button class="btn red" data-act="tf-go" data-id="' + esc(k) + '"' + (S.busy ? ' disabled' : '') + '>' + (S.tf.side === 'C' ? 'Comprar a mercado' : 'Vender a mercado') + '</button></div>';
+    h += '<details class="ord"><summary>Orden automática</summary><form id="f-order" data-id="' + esc(k) + '"><div class="row"><div><label class="f" for="or-t">Cuando</label><select id="or-t">' + Object.keys(NC.ORDER_T).map(t => '<option value="' + t + '">' + esc(NC.ORDER_T[t]) + '…</option>').join('') + '</select></div>' +
+      '<div><label class="f" for="or-px">Precio (Ed)</label><input type="number" id="or-px" min="0.01" step="0.01" inputmode="decimal" required value="' + esc(NC.round2(c.price)) + '"></div><div><label class="f" for="or-q">Títulos</label><input type="number" id="or-q" min="1" step="1" inputmode="numeric" required value="1"></div></div>' +
+      '<div class="btns"><button class="btn" type="submit">Guardar orden</button></div><p class="hint">Se revisa al cierre de cada semana y, si se cumple, se ejecuta sola a precio de mercado.</p></form></details></div>';
     return h;
   }
   function tradeSummary(k) {
@@ -793,6 +806,7 @@
       '<div><label class="f" for="cg-drift">Deriva corporativa (mod. al d60)</label><input type="number" id="cg-drift" min="-5" max="5" step="1" value="' + esc(c.drift) + '"></div>' +
       '<div><label class="f" for="cg-date">Fecha de la semana 0</label><input type="date" id="cg-date" value="' + esc(m.start) + '"></div></div>' +
       '<label class="chk"><input type="checkbox" id="cg-open"' + (c.open ? ' checked' : '') + '> Mercado abierto (los jugadores pueden comprar y vender)</label>' +
+      '<label class="chk"><input type="checkbox" id="cg-ipo"' + (c.ipo !== false ? ' checked' : '') + '> Salidas a bolsa (de vez en cuando entra una corpo nueva)</label>' +
       '<label class="chk"><input type="checkbox" id="cg-cont"' + (c.contagion !== false ? ' checked' : '') + '> Contagio entre bolsas (±2 según el promedio de las tiradas de las otras)</label>' +
       '<label class="chk"><input type="checkbox" id="cg-phase"' + (c.showPhase ? ' checked' : '') + '> Mostrar a los jugadores la fase de Wyckoff (acumulación o distribución)</label>' +
       '<div class="btns"><button class="btn yel" type="submit">Guardar ajustes</button></div></form></section>';
@@ -815,7 +829,14 @@
       '<p><b>Volatilidad.</b> Después de semanas violentas, las siguientes también se mueven más (índice del pánico).</p>' +
       '<h3 class="h3">La mesa</h3>' +
       '<p><b>Jugadas.</b> Cada jugador manda una por semana desde «Mi cuenta»: estadística + habilidad + 1d10 + Suerte contra DV 15 (17 contra Arasaka y Militech). Mover una bolsa (FRI + Conocimiento de la calle, Sobornar o Persuasión; EMP + Conversación): éxito ' + sign(2) + ', éxito por 5 o más ' + sign(4) + ', 10 natural ' + sign(6) + '; fallar por 5 o más o sacar 1 la mueve 2 para el otro lado. Hackear (TEC + Electrónica/Tecnología de seguridad): DV +4 y el doble de efecto; si es pifia no mueve nada y aparece Netwatch en el noticiero y en tus ganchos. Leer una bolsa (INT + Negocios) y Auditar una corpo (INT + Contabilidad): con éxito le llega el dato cuando tirás la semana; con pifia, un dato falso. Entre todas, las jugadas mueven una bolsa como mucho ' + NC.PLAY_CAP + ' puntos. Solo cuentan las que aprobás.</p>' +
-      '<p><b>Eventos de la partida.</b> Lo que pasa en la mesa le pega a una corpo (golpe o empujón de más o menos 5, 12 o 25 % en la semana) o a una bolsa entera (5, 10 o 15 puntos al d60). Sale primero en el noticiero como «Último momento». En el titular y el texto podés usar {corp}, {barrio}, {jefe} y {pct}.</p></section>';
+      '<p><b>Eventos de la partida.</b> Lo que pasa en la mesa le pega a una corpo (golpe o empujón de más o menos 5, 12 o 25 % en la semana) o a una bolsa entera (5, 10 o 15 puntos al d60). Sale primero en el noticiero como «Último momento». En el titular y el texto podés usar {corp}, {barrio}, {jefe} y {pct}.</p>' +
+      '<h3 class="h3">Economía</h3>' +
+      '<p><b>Dividendos.</b> Cada ' + NC.DIV_EVERY + ' semanas las corpos tranquilas pagan: 5 % anual las de volatilidad propia baja, 2 % las normales, 4 % Trauma Team; las volátiles no reparten. Se cobra al publicar la semana.</p>' +
+      '<p><b>Órdenes automáticas.</b> Comprar si baja a, vender si cae a, vender si sube a. Se revisan al cerrar cada semana con el precio nuevo y se ejecutan a mercado, con comisión, si alcanza el efectivo o los títulos.</p>' +
+      '<p><b>Préstamos.</b> El arreglador presta hasta la mitad del valor neto de la cuenta, al ' + String(NC.LOAN.rate * 100).replace('.', ',') + ' % semanal. Si la deuda supera el valor neto, los cobradores venden lo necesario para dejarla en la mitad y se cobran un ' + Math.round(NC.LOAN.fee * 100) + ' %. Sale en el noticiero sin nombres y en tus ganchos con nombres. El valor de las cuentas (y el ranking) ya descuenta la deuda.</p>' +
+      '<p><b>Rumores.</b> Un jugador paga 100, 250 o 500 Ed por saber si una corpo sube o baja la semana siguiente; aciertan 65, 80 o 92 de cada 100 veces. El dato le llega cuando tirás la semana.</p>' +
+      '<p><b>Quiebras y salidas a bolsa.</b> Una corpo que pierde el 95 % de su precio de estreno quiebra: deja de cotizar y sus acciones valen cero (las facciones de Arasaka no quiebran). Cada semana hay un 3 % de chances de que salga a bolsa una corpo nueva (25 % si alguna quebró hace poco); se puede apagar en Ajustes.</p>' +
+      '<p><b>Deshacer</b> devuelve el mercado, pero no los dividendos, intereses, órdenes ni cobradores que ya se aplicaron a las cuentas.</p></section>';
   }
 
   function restoreHTML(noBackup) {
@@ -904,8 +925,22 @@
     const events = (S.table.events || []).map(e => ({ target: e.target, imp: e.imp, title: e.title || '', text: e.text || '' }));
     const plays = playsFor(w, true).map(p => ({ acc: p.acc, name: p.name, kind: p.kind, target: p.target, dir: p.dir, res: p.res, play: p.play }));
     const o = NC.tableOpts(m, events, plays.map(p => p.play));
-    o.table = { events, plays: plays.map(p => ({ acc: p.acc, name: p.name, kind: p.kind, target: p.target, dir: p.dir, res: p.res })) };
+    o.table = { events, plays: plays.map(p => ({ acc: p.acc, name: p.name, kind: p.kind, target: p.target, dir: p.dir, res: p.res })), pj: pjFor(m) };
     return o;
+  }
+  /* Lo que hicieron los inversores de la mesa en la semana: compras o ventas grandes y quién ganó o perdió más. */
+  function pjFor(m) {
+    const whales = [], wk = [];
+    for (const id of Object.keys(S.accounts)) {
+      const a = S.accounts[id], tot = Math.max(1, NC.totalValue(a, m)), by = {};
+      for (const l of a.log || []) if (l.w === m.week && (l.k === 'C' || l.k === 'V') && !l.by && !l.auto && m.corps[l.id]) { const key = l.k + l.id; by[key] = by[key] || { side: l.k, corp: m.corps[l.id].short, ed: 0 }; by[key].ed += Math.abs(l.ed || 0); }
+      for (const k in by) if (by[k].ed >= 1000 || by[k].ed >= 0.25 * tot) whales.push(by[k]);
+      const vh = a.vh || [];
+      if (vh.length > 1 && vh[vh.length - 2][1] > 0 && vh[vh.length - 1][0] === m.week) wk.push({ name: accName(id, a), r: vh[vh.length - 1][1] / vh[vh.length - 2][1] - 1 });
+    }
+    whales.sort((x, y) => y.ed - x.ed);
+    wk.sort((x, y) => y.r - x.r);
+    return { whales: whales.slice(0, 2), hot: wk.length && wk[0].r >= 0.05 ? wk[0] : null, cold: wk.length > 1 && wk[wk.length - 1].r <= -0.1 ? wk[wk.length - 1] : null };
   }
   /* Manda a cada jugador lo que averiguó (Leer una bolsa / Auditar una corpo) según el borrador. */
   async function sendIntel(d) {
@@ -915,7 +950,30 @@
       const intel = { w: d.week, text: text || '' };
       if (text || (S.accounts[p.acc].intel && S.accounts[p.acc].intel.w === d.week)) { try { await dupd('accounts/' + p.acc, { intel }); } catch (e) { } }
     }
+    for (const id of Object.keys(S.accounts)) {
+      const a = S.accounts[id];
+      if (!a.rumor || a.rumor.w !== d.week) continue;
+      const text = NC.rumorText(a, S.market, d, NC.makeRng((d.newsSeed || 1) + id.length * 7919 + id.charCodeAt(0)));
+      try { await dupd('accounts/' + id, { rumor: { w: a.rumor.w, id: a.rumor.id, tier: a.rumor.tier, text } }); } catch (e) { }
+    }
   }
+  /* Cierra la semana de todas las cuentas: quiebras, dividendos, órdenes, intereses y cobradores.
+     Si hubo cobradores, lo agrega al noticiero (sin nombres) y a los ganchos (con nombres). */
+  function settleAll(accs, st, d) {
+    const out = {}, hit = [];
+    for (const id of Object.keys(accs)) {
+      const z = NC.settleAccount(accs[id], st, d);
+      z.a.vh = (z.a.vh || []).filter(v => v[0] !== d.week).concat([[d.week, NC.totalValue(z.a, st)]]).slice(-260);
+      out[id] = z.a;
+      if (z.notes.some(x => x.k === 'margin')) hit.push(accName(id, accs[id]));
+    }
+    if (hit.length && d.news) {
+      d.news.items = (d.news.items || []).concat([{ k: 'cob', tag: 'La calle', title: 'Los cobradores salieron a trabajar', body: (hit.length === 1 ? 'Un inversor' : hit.length + ' inversores') + ' de la ciudad se quedaron sin margen y los cobradores de un arreglador de Heywood pasaron a buscar lo suyo. Vendieron lo que había que vender y se cobraron la visita.' }]);
+      d.hooks = (d.hooks || []).concat(hit.map(nm => 'Los cobradores le vaciaron la cuenta a ' + nm + ', pero la deuda no se termina ahí: el arreglador quiere un favor para dejarlo en paz.'));
+    }
+    return out;
+  }
+  const accPatch = a => ({ ed: a.ed, pos: a.pos || {}, log: a.log || [], vh: a.vh || [], loan: a.loan || 0, orders: a.orders || [] });
   async function clearTable() { try { await dset('gm/table', { events: [] }); } catch (e) { } }
 
   function playLine(p) {
@@ -955,6 +1013,37 @@
       '<label class="f" for="ev-x">Qué pasó (opcional)</label><textarea id="ev-x" maxlength="600" placeholder="Si lo dejás vacío, Lola lo cuenta a su manera."></textarea>' +
       '<div class="btns"><button class="btn" type="submit">Agregar evento</button></div><p class="hint">Una corpo: golpe leve, fuerte o brutal es más o menos 5, 12 o 25 % extra en la semana. Una bolsa entera: 5, 10 o 15 puntos al d60.</p></form>';
     return h + '</section>';
+  }
+
+  /* ---- el arreglador: préstamos, rumores y órdenes ---- */
+  function loanPanel(a) {
+    const m = S.market, L = NC.LOAN, debt = Number(a.loan) || 0, room = NC.loanRoom(a, m);
+    let h = '<div class="panel"><h2 class="h3" style="margin-top:0">Préstamo del arreglador</h2><p class="sub">Un arreglador de Heywood te presta hasta la mitad de lo que vale tu cuenta. Cobra ' + String(L.rate * 100).replace('.', ',') + ' % por semana. Si la deuda supera lo que vale tu cuenta, manda a los cobradores: venden lo tuyo y se quedan con un ' + Math.round(L.fee * 100) + ' % de comisión.</p>';
+    h += '<div class="kpis sm"><div class="kpi"><small>Deuda</small><b class="num' + (debt ? ' down' : '') + '">' + esc(NC.money(debt)) + '</b></div><div class="kpi"><small>Te presta hasta</small><b class="num">' + esc(NC.money(room)) + '</b></div></div>';
+    h += '<form id="f-loan" class="inline"><label class="f" for="ln-amt" style="margin:0;align-self:center">Monto</label><input type="number" id="ln-amt" min="1" step="1" inputmode="decimal" style="max-width:140px" required>' +
+      '<button class="btn" type="submit" data-way="borrow">Pedir</button>' + (debt ? '<button class="btn" type="submit" data-way="repay">Devolver</button>' : '') + '</form>';
+    return h + '</div>';
+  }
+  function rumorPanel(a) {
+    const m = S.market, w = m.week + 1, r = a.rumor && a.rumor.w === w ? a.rumor : null;
+    let h = '<div class="panel"><h2 class="h3" style="margin-top:0">Rumores</h2>';
+    if (r) {
+      const c = m.corps[r.id], T = NC.RUMORS.find(x => x.id === r.tier);
+      h += '<p class="sub">Compraste ' + esc(T ? T.nombre.toLowerCase() : 'un rumor') + ' sobre ' + esc(c ? c.short : r.id) + '.</p>' + (r.text ? '<p class="intel">' + esc(r.text) + '</p>' : '<p class="hint">Te lo pasan cuando la Mano Negra tire la semana ' + w + '.</p>');
+      return h + '</div>';
+    }
+    h += '<p class="sub">Pagás y te dicen si una corpo sube o baja la semana que viene. No siempre aciertan: cuanto más pagás, más confiable. Uno por semana.</p>';
+    h += '<form id="f-rumor"><div class="row"><div><label class="f" for="ru-c">Corpo</label><select id="ru-c">' + m.order.filter(k => m.corps[k] && !m.corps[k].off).map(k => '<option value="' + esc(k) + '">' + esc(m.corps[k].short) + '</option>').join('') + '</select></div>' +
+      '<div><label class="f" for="ru-t">Fuente</label><select id="ru-t">' + NC.RUMORS.map(t => '<option value="' + t.id + '">' + esc(t.nombre + ' · ' + NC.money(t.cost) + ' · acierta ' + Math.round(t.acc * 100) + ' %') + '</option>').join('') + '</select></div></div>' +
+      '<div class="btns"><button class="btn" type="submit">Comprar rumor</button></div></form>';
+    return h + '</div>';
+  }
+  function ordersPanel(a) {
+    const m = S.market, os = a.orders || [];
+    let h = '<div class="panel"><h2 class="h3" style="margin-top:0">Órdenes automáticas</h2>';
+    if (!os.length) return h + '<p class="sub">No tenés órdenes. Las cargás desde la ficha de cada corpo, en el Mercado: se ejecutan solas cuando la Mano Negra publica la semana.</p></div>';
+    h += '<ul class="plays">' + os.map((o, i) => { const c = m.corps[o.id]; return '<li><div><b>' + esc(c ? c.short : o.id) + '</b> · ' + esc(NC.ORDER_T[o.type] + ' ' + NC.money(o.px)) + ' · ' + NC.num0(o.q) + ' títulos<br><small class="sub">Hoy cotiza a ' + esc(c ? NC.money(c.price) : '—') + '</small></div><div class="btns"><button class="btn sm ghost" data-act="order-del" data-id="' + i + '">Cancelar</button></div></li>'; }).join('') + '</ul>';
+    return h + '<p class="hint">Se ejecutan a precio de mercado al cierre de la semana, si se cumple la condición y te alcanza.</p></div>';
   }
 
   /* ---- jugada del jugador, desde «Mi cuenta» ---- */
@@ -1052,19 +1141,19 @@
     await busy('Adelantando ' + n + (n === 1 ? ' semana…' : ' semanas…'), async () => {
       try {
         let st = clone(m);
-        const rng = NC.makeRng(), ops = [], vh = {};
-        for (const id of Object.keys(S.accounts)) vh[id] = (S.accounts[id].vh || []).slice();
+        const rng = NC.makeRng(), ops = [];
+        let accs = clone(S.accounts);
         for (let i = 0; i < n; i++) {
           if (i % 4 === 0) { step('Simulando la semana ' + (m.week + i + 1) + ' (' + (i + 1) + ' de ' + n + ')'); await nextFrame(); }
           const d = buildDraft(st, Object.assign({ rng }, i === 0 ? tableOptsFor(st) : {})), r = NC.applyDraft(st, d);
+          accs = settleAll(accs, r.state, d);
           ops.push({ op: 'set', path: 'weeks/' + wid(d.week), data: weekDocOf(d, r.undo) });
           ops.push({ op: 'set', path: 'gm/' + wid(d.week), data: { n: d.week, hooks: d.hooks || [] } });
-          for (const id in vh) vh[id] = vh[id].filter(v => v[0] !== d.week).concat([[d.week, NC.totalValue(S.accounts[id], r.state)]]);
           st = r.state;
         }
         ops.push({ op: 'set', path: 'market/state', data: st });
         if (S.draft) ops.push({ op: 'delete', path: 'gm/draft' });
-        for (const id in vh) ops.push({ op: 'update', path: 'accounts/' + id, data: { vh: vh[id].slice(-260) } });
+        for (const id in accs) ops.push({ op: 'update', path: 'accounts/' + id, data: accPatch(accs[id]) });
         step('Guardando ' + ops.length + ' documentos…');
         await writeOps(ops, prog('Guardando'));
         await clearTable();
@@ -1148,6 +1237,7 @@
       try {
         NC.recalc(m, d);
         const r = NC.applyDraft(m, d);
+        const accs = settleAll(clone(S.accounts), r.state, d);
         step('Guardando el noticiero…');
         await dset('weeks/' + wid(d.week), weekDocOf(d, r.undo));
         await dset('gm/' + wid(d.week), { n: d.week, hooks: d.hooks || [] });
@@ -1155,10 +1245,9 @@
         await dset('market/state', r.state);
         const ids = Object.keys(S.accounts);
         for (let i = 0; i < ids.length; i++) {
-          const id = ids[i], a = S.accounts[id];
+          const id = ids[i];
           step('Actualizando carteras: ' + (i + 1) + ' de ' + ids.length);
-          const vh = (a.vh || []).filter(v => v[0] !== d.week).concat([[d.week, NC.totalValue(a, r.state)]]).slice(-260);
-          try { await dupd('accounts/' + id, { vh }); } catch (e) { }
+          try { await dupd('accounts/' + id, accPatch(accs[id])); } catch (e) { }
         }
         await ddel('gm/draft');
         await clearTable();
@@ -1219,7 +1308,7 @@
     c.fee = Math.max(0, Math.min(20, num('#cg-fee', c.fee)));
     c.ttT = Math.max(0, Math.min(40, Math.round(num('#cg-tt', c.ttT))));
     c.drift = Math.max(-5, Math.min(5, Math.round(num('#cg-drift', c.drift))));
-    c.open = $('#cg-open').checked; c.contagion = $('#cg-cont').checked; c.showPhase = $('#cg-phase').checked;
+    c.open = $('#cg-open').checked; c.contagion = $('#cg-cont').checked; c.ipo = $('#cg-ipo').checked; c.showPhase = $('#cg-phase').checked;
     const dt = $('#cg-date').value; if (/^\d{4}-\d{2}-\d{2}$/.test(dt)) m.start = dt;
     await busy('Guardando los ajustes…', async () => {
       try { await dset('market/state', m); S.market = normalizeMarket(m); toast('Ajustes guardados.'); } catch (e) { toast(errMsg(e)); }
@@ -1432,6 +1521,12 @@
     try {
       switch (act) {
         case 'seen': markSeen(); render(); break;
+        case 'order-del': {
+          const aId = myAccId(); if (!aId) break;
+          const os = (S.accounts[aId].orders || []).slice(); os.splice(Number(id), 1);
+          await busy('Cancelando la orden…', () => dupd('accounts/' + aId, { orders: os }), true);
+          break;
+        }
         case 'play-ok': case 'play-no': {
           const a = S.accounts[id]; if (!a || !a.play) break;
           const p = fullPlay(Object.assign({}, a.play, { st: act === 'play-ok' ? 'ok' : 'no' }));
@@ -1552,6 +1647,35 @@
         await busy('Mandando la jugada…', () => dupd('accounts/' + aId, { play: p }), true);
         toast('Jugada enviada. Ahora la tiene que aprobar la Mano Negra.');
         render(); return;
+      }
+      if (f.id === 'f-loan') {
+        const aId = myAccId(); if (!aId) return;
+        const way = ev.submitter && ev.submitter.dataset.way === 'repay' ? 'repay' : 'borrow';
+        const amt = parseNum($('#ln-amt').value);
+        try {
+          const na = way === 'repay' ? NC.repay(S.accounts[aId], S.market, amt) : NC.borrow(S.accounts[aId], S.market, amt);
+          await busy(way === 'repay' ? 'Devolviendo…' : 'Pidiendo el préstamo…', () => dupd('accounts/' + aId, { ed: na.ed, loan: na.loan, log: na.log }), true);
+          toast(way === 'repay' ? 'Devolviste ' + NC.money(amt) + '.' : 'El arreglador te prestó ' + NC.money(amt) + '. No te olvides de devolverlo.');
+        } catch (e) { toast(e.message || errMsg(e)); }
+        return;
+      }
+      if (f.id === 'f-rumor') {
+        const aId = myAccId(); if (!aId) return;
+        try {
+          const na = NC.buyRumor(S.accounts[aId], S.market, $('#ru-c').value, $('#ru-t').value);
+          await busy('Pagando el rumor…', () => dupd('accounts/' + aId, { ed: na.ed, rumor: na.rumor, log: na.log }), true);
+          toast('Pagaste. Te lo cuentan cuando la Mano Negra tire la semana.');
+        } catch (e) { toast(e.message || errMsg(e)); }
+        return;
+      }
+      if (f.id === 'f-order') {
+        const aId = myAccId(); if (!aId) return;
+        try {
+          const na = NC.addOrder(S.accounts[aId], S.market, { id: f.dataset.id, type: $('#or-t').value, px: parseNum($('#or-px').value), q: parseNum($('#or-q').value) });
+          await busy('Guardando la orden…', () => dupd('accounts/' + aId, { orders: na.orders }), true);
+          toast('Orden guardada. La ves en «Mi cuenta».');
+        } catch (e) { toast(e.message || errMsg(e)); }
+        return;
       }
       if (f.id === 'f-evt') {
         const imp = Number($('#ev-imp').value);
