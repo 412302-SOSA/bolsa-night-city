@@ -137,9 +137,14 @@
     load: () => aiMod || (aiMod = import(SDK + 'firebase-ai.js').catch(e => { aiMod = null; throw e; })),
     async model(opts) {
       const be = await root.NCBackend;
-      if (!be || be.kind !== 'firebase') throw Object.assign(new Error('Sin Firebase (modo demo).'), { code: 'demo' });
+      let app = be && be.app;
+      if (!app && /[?&]ia\b/.test(root.location.search)) {   // ?demo&ia: datos locales, pero Gemini de verdad
+        const A = await import(SDK + 'firebase-app.js');
+        app = A.getApps().find(x => x.name === 'afics') || A.initializeApp(FIREBASE_CONFIG, 'afics');
+      }
+      if (!app) throw Object.assign(new Error('Sin Firebase (modo demo).'), { code: 'demo' });
       const AI = await root.NCAI.load();
-      if (!aiInst) aiInst = AI.getAI(be.app, { backend: new AI.GoogleAIBackend() });
+      if (!aiInst) aiInst = AI.getAI(app, { backend: new AI.GoogleAIBackend() });
       return AI.getGenerativeModel(aiInst, opts);
     }
   };
