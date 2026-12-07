@@ -389,7 +389,7 @@
     }
   ];
 
-  const DEFAULT_CFG = { startEd: 2000, fee: 0, ttT: 10, open: true, drift: 2, contagion: true, showPhase: false, ipo: true, plays: true, loanOn: true, loanMax: 0.5, loanRate: 0.015, loanCall: 1, loanFee: 0.1 };
+  const DEFAULT_CFG = { startEd: 2000, fee: 0, ttT: 10, open: true, drift: 2, contagion: true, showPhase: false, ipo: true, plays: true, bank: true, loanOn: true, loanMax: 0.5, loanRate: 0.015, loanCall: 1, loanFee: 0.1 };
 
   function initialState(opts) {
     opts = opts || {};

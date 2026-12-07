@@ -270,7 +270,7 @@
   function chipList() {
     if (isAdmin()) return ['Resumen semanal', 'De la partida al juego', 'Ganchos de aventura', 'Calcular tirada', '¿Qué pasó esta semana?', 'Recorrido'];
     const L = NCo().loanCfg(M()), a = myAcc();
-    return ['¿Cómo voy?', 'Calcular tirada', '¿Qué pasó esta semana?', '¿Cómo compro?'].concat(L.on || (a && a.loan) ? ['Préstamo'] : [], ['Recorrido']);
+    return ['¿Cómo voy?', 'Calcular tirada', '¿Qué pasó esta semana?', '¿Cómo compro?'].concat(M().cfg.bank !== false ? ['Banco'] : [], L.on || (a && a.loan) ? ['Préstamo'] : [], ['Recorrido']);
   }
 
   /* ================= primer contacto ================= */
@@ -461,6 +461,8 @@
     if (risky.length) lines.push('- Cerca de los cobradores: ' + risky.map(x => x.name + ' (' + Math.round(x.r * 100) + ' % del límite)').join(', ') + '.');
     accs.sort((x, y) => y.tot - x.tot);
     if (accs.length) lines.push('- Punta: ' + accs[0].name + ' (' + money(accs[0].tot) + '). Fondo: ' + accs[accs.length - 1].name + ' (' + money(accs[accs.length - 1].tot) + ').');
+    const bank = []; for (const id of Object.keys(S.accounts)) for (const l of S.accounts[id].log || []) if ((l.k === 'E' || l.k === 'W') && l.w === m.week) bank.push(X.accName(id, S.accounts[id]) + ' ' + (l.ed > 0 ? '+' : '−') + money(Math.abs(l.ed)) + ' (' + (l.note || 'sin concepto') + ')');
+    if (bank.length) lines.push('- Banco esta semana: ' + bank.slice(0, 8).join('; ') + (bank.length > 8 ? '; y ' + (bank.length - 8) + ' más' : '') + '.');
     const nd = nextDivWeek();
     lines.push('- Próximo reparto de dividendos: semana ' + nd + (nd === w ? ' (esta que vas a tirar)' : '') + '.');
     lines.push('- Mercado ' + (m.cfg.open !== false ? 'abierto' : 'cerrado') + ', préstamos ' + (L.on ? 'abiertos' : 'cerrados') + '.');
@@ -469,6 +471,11 @@
   function howBuy() {
     return { t: V('Fácil: en **Mercado** tocás la corpo, se abre la ficha, elegís comprar o vender y la cantidad. Si la Mano Negra cerró el mercado, no se opera; quejate con ella, no conmigo. En la misma ficha, abajo, cargás órdenes automáticas.',
       'Mercado → tocar la corpo → ficha → Comprar o Vender → cantidad → confirmar. Mercado cerrado: sin operaciones. Órdenes automáticas: al pie de la ficha.'), acts: [{ type: 'go', label: 'Ir al Mercado', d: 'mercado' }] };
+  }
+  function bankGuide() {
+    if (M().cfg.bank === false) return { t: V('La Mano Negra cerró el banco. Tu plata de la partida va a tener que esperar abajo del colchón.', 'Banco cerrado por la Mano Negra.'), acts: [] };
+    return { t: V('En **Mi cuenta → Banco** cargás lo que cobrás o gastás en la partida: elegís ingreso o egreso, el monto y el concepto. Es pacto de caballeros, choomba: nada de sumarte un cero de más, que la Mano Negra ve cada movimiento.',
+      'Mi cuenta → Banco: tipo (ingreso o egreso), monto y concepto. Sin control automático; cada movimiento queda registrado y la Mano Negra lo ve.'), acts: [{ type: 'go', label: 'Ir al banco', d: 'cuenta-banco' }] };
   }
   function ordersGuide() {
     const NC = NCo(), a = myAcc();
@@ -496,6 +503,7 @@
     if (/\b(como voy|como estoy|mi cuenta|mi cartera|cuanto (gane|perdi|tengo|vale mi))/.test(t)) return accountReading();
     if (/\b(prestamo|deuda|cobradores)\b/.test(t) && !/\bregla/.test(t)) return loanReading();
     if (/\bdividend/.test(t)) return dividends();
+    if (/\b(banco|ingreso|egreso|deposit|retir|cobre (un|el) trabajo|cargar plata|sumar plata|restar plata)/.test(t) && !isAdmin()) return bankGuide();
     if (/^(que paso( esta semana)?|noticiero|novedades)\??$/.test(t)) return weekNews();
     if (/\bcomo (compro|vendo|opero|invierto)\b/.test(t)) return howBuy();
     if (/\b(orden(es)? automatica|stop loss|take profit)\b/.test(t)) return ordersGuide();
@@ -570,7 +578,7 @@
 
   /* ================= navegación y formularios ================= */
   const DEST = {
-    mercado: ['mercado'], noticiero: ['noticiero'], cuenta: ['cuenta'], 'cuenta-jugada': ['cuenta', 'p-play'], 'cuenta-ordenes': ['cuenta', 'p-orders'], 'cuenta-prestamo': ['cuenta', 'p-loan'],
+    mercado: ['mercado'], noticiero: ['noticiero'], cuenta: ['cuenta'], 'cuenta-jugada': ['cuenta', 'p-play'], 'cuenta-ordenes': ['cuenta', 'p-orders'], 'cuenta-prestamo': ['cuenta', 'p-loan'], 'cuenta-banco': ['cuenta', 'p-bank'],
     historial: ['historial'], ranking: ['ranking'], afics: ['afics'],
     'mn-semana': ['mano-negra', 'p-table', 'semana'], 'mn-cuentas': ['mano-negra', null, 'cuentas'], 'mn-corpos': ['mano-negra', null, 'corpos'], 'mn-ajustes': ['mano-negra', null, 'ajustes'], 'mn-reglas': ['mano-negra', null, 'reglas']
   };
@@ -607,6 +615,8 @@
       for (const id of Object.keys(X.S.accounts)) { const a = X.S.accounts[id], debt = Number(a.loan) || 0; if (!debt) continue;
         const net = a.ed + NC.holdingsValue(a, m) - debt, r = debt / Math.max(0.01, L.call * Math.max(0, net));
         if (r >= 0.8) out.push(['adebt-' + id + '-' + m.week, X.accName(id, a) + ' está al ' + Math.round(r * 100) + ' % del límite de los cobradores.', 'mn-cuentas']); }
+      for (const id of Object.keys(X.S.accounts)) { const a = X.S.accounts[id];
+        for (const l of (a.log || []).slice(0, 10)) if ((l.k === 'E' || l.k === 'W') && l.w >= m.week - 1) out.push(['bank-' + id + '-' + l.t, X.accName(id, a) + (l.k === 'E' ? ' cargó un ingreso de ' : ' cargó un egreso de ') + money(Math.abs(l.ed)) + ': «' + (l.note || 'sin concepto') + '».', 'mn-cuentas']); }
       return out;
     }
     const a = myAcc(); if (!a) return out;
@@ -670,11 +680,12 @@
       'Dividendos cada ' + NC.DIV_EVERY + ' semanas: las corpos tranquilas pagan 5 % anual, las normales 2 %, Trauma Team 4 %, las volátiles nada; se paga un cuarto de eso sobre el precio del momento.',
       'Órdenes automáticas (hasta ' + NC.MAX_ORDERS + '): comprar si baja a, vender si cae a, vender si sube a; se revisan al cierre semanal con el precio nuevo.',
       'Préstamo del fixer: ' + (L.on ? 'abierto, hasta el ' + Math.round(L.max * 100) + ' % del valor neto, ' + String(NC.round2(L.rate * 100)).replace('.', ',') + ' % de interés semanal; si la deuda pasa del ' + Math.round(L.call * 100) + ' % del valor neto vienen los cobradores, venden lo necesario y cobran ' + Math.round(L.fee * 100) + ' % de comisión.' : 'cerrado por la Mano Negra.'),
+      'Banco: ' + (m.cfg.bank !== false ? 'desde Mi cuenta cada jugador carga sus ingresos y egresos de la partida (paga de un trabajo, equipo, alquiler) con un concepto. Es un pacto de caballeros: solo se carga lo que corresponde, y la Mano Negra ve cada movimiento. Los títulos no se editan: se compran y venden en Mercado.' : 'cerrado por la Mano Negra.'),
       'Quiebras: una corpo que pierde el 95 % de su precio de estreno quiebra y sus acciones valen cero (las facciones de Arasaka no quiebran). A veces sale a bolsa una corpo nueva.',
       'Eventos de la partida: la Mano Negra puede cargar lo que pasó en la sesión como golpe o empujón a una corpo (5, 12 o 25 %) o a una bolsa (5, 10 o 15 puntos al d60).'
     ].join('\n');
   }
-  const APP_MAP = 'Pantallas (destinos para la acción ir): mercado (las cuatro bolsas y sus corpos; tocar una corpo abre la ficha para comprar, vender o cargar órdenes), noticiero (el noticiero semanal de Lola en N54), cuenta (cartera, valor y movimientos), cuenta-jugada (la jugada de la semana), cuenta-ordenes (órdenes automáticas), cuenta-prestamo (préstamo del fixer), historial (semanas anteriores), ranking (posiciones de los inversores). Solo Mano Negra: mn-semana (mesa y tirar la semana), mn-cuentas, mn-corpos, mn-ajustes, mn-reglas.';
+  const APP_MAP = 'Pantallas (destinos para la acción ir): mercado (las cuatro bolsas y sus corpos; tocar una corpo abre la ficha para comprar, vender o cargar órdenes), noticiero (el noticiero semanal de Lola en N54), cuenta (cartera, valor y movimientos), cuenta-jugada (la jugada de la semana), cuenta-ordenes (órdenes automáticas), cuenta-prestamo (préstamo del fixer), cuenta-banco (banco: el jugador carga lo que gana o gasta en la partida), historial (semanas anteriores), ranking (posiciones de los inversores). Solo Mano Negra: mn-semana (mesa y tirar la semana), mn-cuentas, mn-corpos, mn-ajustes, mn-reglas.';
   function systemPrompt(mode) {
     const admin = isAdmin();
     const parts = [
@@ -961,7 +972,7 @@
     if (q === 'De la partida al juego') { A.mode = 'evento'; push({ r: 'u', t: q }); say(V('Contame qué hicieron los PJ (o qué les hicieron). Yo lo convierto en un evento para el mercado, con titular y todo.', 'Describí lo ocurrido en la sesión. Propongo evento, intensidad y titular.')); setTimeout(() => { const i = Q('#af-in'); if (i) i.focus(); }, 0); return; }
     if (q === 'Ganchos de aventura') { send('Proponé ganchos de aventura para la próxima sesión.', 'ganchos'); return; }
     if (q === 'Resumen semanal') { push({ r: 'u', t: q }); const r = adminSummary(); say(r.t, r.acts, { src: 'local' }); return; }
-    const map = { '¿Cómo voy?': accountReading, '¿Qué pasó esta semana?': weekNews, '¿Cómo compro?': howBuy, 'Préstamo': loanReading };
+    const map = { '¿Cómo voy?': accountReading, '¿Qué pasó esta semana?': weekNews, '¿Cómo compro?': howBuy, 'Préstamo': loanReading, 'Banco': bankGuide };
     if (map[q]) { push({ r: 'u', t: q }); const r = map[q](); say(r.t, r.acts, { src: 'local' }); return; }
     send(q);
   }

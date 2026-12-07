@@ -28,7 +28,7 @@
     ojoNo: '<path d="M3 3l18 18M10.6 5.1A10.6 10.6 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2M6.6 6.6C3.9 8.4 2 12 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/>'
   };
   const icon = k => '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + IC[k] + '</svg>';
-  const LOGK = { C: 'Compra', V: 'Venta', A: 'Ajuste de la Mano Negra', X: 'Apertura de cuenta', R: 'Reinicio', D: 'Dividendo', P: 'Préstamo', B: 'Devolución del préstamo', I: 'Interés del préstamo', M: 'Cobradores', Q: 'Quiebra', U: 'Rumor (ya no existe)', Z: 'Orden cancelada' };
+  const LOGK = { C: 'Compra', V: 'Venta', A: 'Ajuste de la Mano Negra', X: 'Apertura de cuenta', R: 'Reinicio', D: 'Dividendo', P: 'Préstamo', B: 'Devolución del préstamo', I: 'Interés del préstamo', M: 'Cobradores', Q: 'Quiebra', U: 'Rumor (ya no existe)', Z: 'Orden cancelada', E: 'Ingreso', W: 'Egreso' };
   const PUBLIC_EV = new Set(['tend_up', 'tend_down', 'pullback', 'correccion', 'rebote', 'gato', 'cisne', 'giro']);
 
   const S = {
@@ -665,7 +665,7 @@
       h += '</tbody></table></div>';
     }
     h += '</div>';
-    if (own) h += playPanel(id, a) + ordersPanel(a) + loanPanel(a);
+    if (own) h += bankPanel(a) + playPanel(id, a) + ordersPanel(a) + loanPanel(a);
     h += phonePanel();
     if (own) h += '<div class="panel"><h2 class="h3" style="margin-top:0">Alias</h2><form id="f-alias" class="inline"><input type="text" id="al-in" maxlength="32" value="' + esc(a.alias || '') + '" aria-label="Alias"><button class="btn" type="submit">Guardar</button></form></div>';
     else h += '<div class="btns"><button class="btn ghost" data-act="unfollow">Dejar de seguir esta cuenta</button></div>';
@@ -679,7 +679,7 @@
     let h = '<div class="panel"><h2 class="h3" style="margin-top:0">Movimientos</h2><div class="scroll"><table class="tbl stack"><thead><tr><th>Sem.</th><th>Operación</th><th>Corpo</th><th class="r">Títulos</th><th class="r">Precio</th><th class="r">Ed</th></tr></thead><tbody>';
     for (const l of log) {
       const c = l.id && S.market.corps[l.id];
-      h += '<tr><td data-l="Semana">' + (l.w != null ? l.w : '') + '</td><td data-l="Operación">' + esc(LOGK[l.k] || l.k) + (l.by ? ' <span class="pill mn">Mano Negra</span>' : '') + (l.auto ? ' <span class="pill">automática</span>' : '') + (l.note && /[AMZ]/.test(l.k) ? '<br><small class="sub">' + esc(l.note) + '</small>' : '') + '</td><td data-l="Corpo">' + esc(c ? c.tk : (l.id || '')) + '</td><td class="r num" data-l="Títulos">' + (l.q != null ? esc(sign(l.k === 'V' ? -l.q : l.q)) : '') + '</td><td class="r num" data-l="Precio">' + (l.p != null ? esc(NC.num2(l.p)) : '') + '</td><td class="r num ' + cls(l.ed || 0) + '" data-l="Ed">' + (l.ed != null ? esc((l.ed > 0 ? '+' : l.ed < 0 ? '−' : '') + NC.num2(Math.abs(l.ed))) : '') + '</td></tr>';
+      h += '<tr><td data-l="Semana">' + (l.w != null ? l.w : '') + '</td><td data-l="Operación">' + esc(LOGK[l.k] || l.k) + (l.by ? ' <span class="pill mn">Mano Negra</span>' : '') + (l.auto ? ' <span class="pill">automática</span>' : '') + (l.note && /[AMZEW]/.test(l.k) ? '<br><small class="sub">' + esc(l.note) + '</small>' : '') + '</td><td data-l="Corpo">' + esc(c ? c.tk : (l.id || '')) + '</td><td class="r num" data-l="Títulos">' + (l.q != null ? esc(sign(l.k === 'V' ? -l.q : l.q)) : '') + '</td><td class="r num" data-l="Precio">' + (l.p != null ? esc(NC.num2(l.p)) : '') + '</td><td class="r num ' + cls(l.ed || 0) + '" data-l="Ed">' + (l.ed != null ? esc((l.ed > 0 ? '+' : l.ed < 0 ? '−' : '') + NC.num2(Math.abs(l.ed))) : '') + '</td></tr>';
     }
     return h + '</tbody></table></div></div>';
   }
@@ -936,6 +936,7 @@
       '<div><label class="f" for="cg-date">Fecha de la semana 0</label><input type="date" id="cg-date" value="' + esc(m.start) + '"></div></div>' +
       '<label class="chk"><input type="checkbox" id="cg-open"' + (c.open ? ' checked' : '') + '> Mercado abierto (los jugadores pueden comprar y vender)</label>' +
       '<label class="chk"><input type="checkbox" id="cg-plays"' + (c.plays !== false ? ' checked' : '') + '> Jugadas de los jugadores (pueden mandar su tirada desde «Mi cuenta»)</label>' +
+      '<label class="chk"><input type="checkbox" id="cg-bank"' + (c.bank !== false ? ' checked' : '') + '> Banco de los jugadores (cargan sus ingresos y egresos de la partida desde «Mi cuenta»)</label>' +
       '<label class="chk"><input type="checkbox" id="cg-ipo"' + (c.ipo !== false ? ' checked' : '') + '> Salidas a bolsa (de vez en cuando entra una corpo nueva)</label>' +
       '<label class="chk"><input type="checkbox" id="cg-cont"' + (c.contagion !== false ? ' checked' : '') + '> Contagio entre bolsas (±2 según el promedio de las tiradas de las otras)</label>' +
       '<label class="chk"><input type="checkbox" id="cg-phase"' + (c.showPhase ? ' checked' : '') + '> Mostrar a los jugadores la fase de Wyckoff (acumulación o distribución)</label>' +
@@ -972,6 +973,7 @@
       '<p><b>Dividendos.</b> Cada ' + NC.DIV_EVERY + ' semanas las corpos tranquilas pagan: 5 % anual las de volatilidad propia baja, 2 % las normales, 4 % Trauma Team; las volátiles no reparten. Se cobra al publicar la semana.</p>' +
       '<p><b>Órdenes automáticas.</b> Comprar si baja a, vender si cae a, vender si sube a. Se revisan al cerrar cada semana con el precio nuevo y se ejecutan a mercado, con comisión, si alcanza el efectivo o los títulos.</p>' +
       '<p><b>Préstamos.</b> ' + (NC.loanCfg(m).on ? 'Un fixer presta hasta el ' + Math.round(NC.loanCfg(m).max * 100) + ' % del valor neto de la cuenta, al ' + String(NC.round2(NC.loanCfg(m).rate * 100)).replace('.', ',') + ' % semanal. Si la deuda pasa del ' + Math.round(NC.loanCfg(m).call * 100) + ' % del valor neto, los cobradores venden lo necesario para dejarla en el máximo y se cobran un ' + Math.round(NC.loanCfg(m).fee * 100) + ' %. Sale en el noticiero sin nombres y en tus ganchos con nombres. El valor de las cuentas (y el ranking) ya descuenta la deuda. Las condiciones se cambian en Ajustes.' : 'Cerrados (se abren en Ajustes). Las deudas que ya existen siguen cobrando interés.') + '</p>' +
+      '<p><b>Banco.</b> ' + (m.cfg.bank !== false ? 'Cada jugador carga desde «Mi cuenta» lo que gana o gasta en la partida, con un concepto. Funciona por pacto de caballeros: no hay control, pero cada movimiento queda en sus movimientos y te avisa cuando lo hace. Los títulos los sigue ajustando solo la Mano Negra.' : 'Cerrado (se abre en Ajustes).') + '</p>' +
       '<p><b>Quiebras y salidas a bolsa.</b> Una corpo que pierde el 95 % de su precio de estreno quiebra: deja de cotizar y sus acciones valen cero (las facciones de Arasaka no quiebran). Cada semana hay un 3 % de chances de que salga a bolsa una corpo nueva (25 % si alguna quebró hace poco); se puede apagar en Ajustes.</p>' +
       '<p><b>Deshacer</b> devuelve el mercado, pero no los dividendos, intereses, órdenes ni cobradores que ya se aplicaron a las cuentas.</p></section>';
   }
@@ -1174,6 +1176,19 @@
   }
 
   /* ---- el fixer: préstamos y órdenes ---- */
+  /* La cuenta como cuenta de banco: el jugador carga lo que gana o gasta en la partida.
+     Pacto de caballeros: cada movimiento queda con su concepto y la Mano Negra lo ve. */
+  function bankPanel(a) {
+    if (S.market.cfg.bank === false) return '';
+    let h = '<div class="panel" id="p-bank"><h2 class="h3" style="margin-top:0">Banco</h2>' +
+      '<p class="sub">Cargá lo que cobrás o gastás en la partida: la paga de un trabajo, el equipo que compraste, el alquiler. Pacto de caballeros: solo lo que corresponde. Cada movimiento queda en tu lista con su concepto y la Mano Negra lo ve.</p>' +
+      '<form id="f-bank"><fieldset class="seg-f"><legend>Tipo</legend><label class="chk"><input type="radio" name="bk-k" value="E" checked> Ingreso</label><label class="chk"><input type="radio" name="bk-k" value="W"> Egreso</label></fieldset>' +
+      '<div class="row"><div><label class="f" for="bk-ed">Monto (Ed)</label><input type="number" id="bk-ed" min="0.01" step="0.01" inputmode="decimal" required></div>' +
+      '<div><label class="f" for="bk-note">Concepto</label><input type="text" id="bk-note" maxlength="80" placeholder="Ej.: paga del trabajo para Rogue" required></div></div>' +
+      (S.bankErr ? '<p class="err" role="alert">' + esc(S.bankErr) + '</p>' : '') +
+      '<div class="btns"><button class="btn red" type="submit">Registrar</button></div></form>';
+    return h + '</div>';
+  }
   function loanPanel(a) {
     const m = S.market, L = NC.loanCfg(m), debt = Number(a.loan) || 0, room = NC.loanRoom(a, m);
     if (!L.on && !debt) return '';
@@ -1456,7 +1471,7 @@
     c.fee = Math.max(0, Math.min(20, num('#cg-fee', c.fee)));
     c.ttT = Math.max(0, Math.min(40, Math.round(num('#cg-tt', c.ttT))));
     c.drift = Math.max(-5, Math.min(5, Math.round(num('#cg-drift', c.drift))));
-    c.open = $('#cg-open').checked; c.contagion = $('#cg-cont').checked; c.ipo = $('#cg-ipo').checked; c.plays = $('#cg-plays').checked;
+    c.open = $('#cg-open').checked; c.contagion = $('#cg-cont').checked; c.ipo = $('#cg-ipo').checked; c.plays = $('#cg-plays').checked; c.bank = $('#cg-bank').checked;
     c.loanOn = $('#cg-loan').checked;
     c.loanMax = Math.max(0, Math.min(3, num('#cg-lmax', 50) / 100));
     c.loanRate = Math.max(0, Math.min(0.5, num('#cg-lrate', 1.5) / 100));
@@ -1868,6 +1883,22 @@
           } catch (e) { S.accErr = errMsg(e); }
         }, true);
         render();
+      } else if (f.id === 'f-bank') {
+        const id = S.me.id, a = S.accounts[id], m = S.market;
+        const k = (document.querySelector('input[name=bk-k]:checked') || {}).value === 'W' ? 'W' : 'E';
+        const amt = NC.round2(parseNum($('#bk-ed').value)), note = ($('#bk-note').value || '').trim().slice(0, 80);
+        S.bankErr = '';
+        if (!a || m.cfg.bank === false) S.bankErr = 'El banco está cerrado.';
+        else if (!(amt > 0)) S.bankErr = 'Poné un monto mayor que cero.';
+        else if (!note) S.bankErr = 'Escribí el concepto: de dónde sale o en qué se va la plata.';
+        else if (k === 'W' && amt > (a.ed || 0) + 0.004) S.bankErr = 'No te alcanza: tenés ' + NC.money(a.ed || 0) + ' líquidos.';
+        if (S.bankErr) { render(); return; }
+        const ed = NC.round2((a.ed || 0) + (k === 'E' ? amt : -amt));
+        const log = [{ t: Date.now(), w: m.week, k, ed: k === 'E' ? amt : -amt, note }].concat(a.log || []).slice(0, 80);
+        await busy(k === 'E' ? 'Registrando el ingreso…' : 'Registrando el egreso…', async () => {
+          try { await dupd('accounts/' + id, { ed, log }); toast((k === 'E' ? 'Ingreso' : 'Egreso') + ' registrado: ' + NC.money(amt) + '.'); const x = $('#bk-ed'); if (x) x.value = ''; const y = $('#bk-note'); if (y) y.value = ''; }
+          catch (e) { S.bankErr = errMsg(e); render(); }
+        }, true);
       } else if (f.id === 'f-alias') {
         const alias = ($('#al-in').value || '').trim().slice(0, 32);
         await busy('Guardando el alias…', () => dupd('accounts/' + S.me.id, { alias }), true); toast('Alias guardado.'); const ai = $('#al-in'); if (ai) ai.blur();
@@ -1958,6 +1989,11 @@
       const a = {}; for (const d of snap.docs) a[d.id] = d.data();
       if (S.me.owner && S.aLoaded && S.market && !S.busy) {
         const w = S.market.week + 1;
+        for (const id in a) {   // movimientos de banco de los jugadores
+          if (id === S.me.id || !S.accounts[id]) continue;
+          const old = ((S.accounts[id].log || [])[0] || {}).t || 0;
+          for (const l of (a[id].log || []).slice(0, 5)) if (l.t > old && (l.k === 'E' || l.k === 'W')) { const msg = accName(id, a[id]) + (l.k === 'E' ? ' ingresó ' : ' gastó ') + NC.money(Math.abs(l.ed)) + ': ' + (l.note || 'sin concepto') + '.'; toast(msg); notify('Bolsa de Night City', msg); }
+        }
         for (const id in a) { const p = a[id].play, q = S.accounts[id] && S.accounts[id].play; if (id !== S.me.id && p && p.w === w && p.st === 'pend' && !(q && q.w === w && q.t === p.t)) { const nm = accName(id, a[id]); toast(nm + ' mandó una jugada.'); notify('Bolsa de Night City', nm + ' mandó una jugada para la semana ' + w + '.'); } }
       }
       S.accounts = a; S.aLoaded = true; resolveNames(); scheduleRender();

@@ -22,6 +22,8 @@ Cada semana tira 1d60 por bolsa, mueve los precios según un ciclo tipo Wyckoff 
 
 Dividendos cada 13 semanas, órdenes automáticas (comprar si baja, vender si cae o si sube), préstamos del fixer con cobradores, quiebras y salidas a bolsa de corpos nuevas. Todo se calcula cuando la Mano Negra publica la semana; el detalle está en la pestaña Reglas.
 
+**Banco.** En «Mi cuenta» → «Banco», cada jugador carga lo que cobra o gasta en la partida (ingreso o egreso, monto y concepto). Es un pacto de caballeros: no hay control automático, pero cada movimiento queda en su lista con el concepto, a la Mano Negra le llega un aviso y AFICS lo incluye en su resumen. No deja gastar más de lo que hay líquido. Los títulos los sigue ajustando solo la Mano Negra. Se cierra en Ajustes.
+
 ## En el celular y en la tele
 
 - **Instalarla:** en Android, «Mi cuenta» → «Instalar la bolsa» (o desde el menú del navegador). En iPhone, desde Safari: Compartir → «Agregar a inicio». Abre como una app y guarda los archivos para cargar rápido; los datos siguen necesitando conexión.
