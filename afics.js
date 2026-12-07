@@ -10,6 +10,7 @@
   const COOLDOWN = 6000;           // ms entre preguntas a Gemini, por usuario
   const DAY_CAP = { player: 40, admin: 80 };   // tope blando por día (el cupo real es por proyecto)
   const HIST_MAX = 60, MEM_MAX = 6, SPONSOR_EVERY = 6;
+  const BOOT_EVERY = 5 * 3600 * 1000, BOOT_STEP = 660;   // la secuencia de arranque: cada 5 h, unos 3,3 s
 
   let X = null;                    // puente con app.js
   const A = {
@@ -56,10 +57,11 @@
       A.day = p.day && p.day.d ? p.day : { d: '', c: 0 };
     } catch (e) { /* sin perfil: arranca de cero */ }
     try { A.msgs = JSON.parse(localStorage.getItem('ncx-af-msgs-' + A.uid) || '[]') || []; } catch (e) { A.msgs = []; }
+    dedupePickers();
     try { A.weakUntil = Number(localStorage.getItem('ncx-af-weak') || 0) || 0; A.weakWhy = localStorage.getItem('ncx-af-weakwhy') || ''; } catch (e) { }
     try { A.sponsorN = Number(localStorage.getItem('ncx-af-sp-' + A.uid) || 0) || 0; } catch (e) { }
     A.loaded = true; A.loading = false;
-    if (usable()) { checkAlerts(); if ((A.open || inTab()) && !A.proto && !A.booting) boot(); }
+    if (usable()) { checkAlerts(); if ((A.open || inTab()) && needBoot()) boot(); }
     paint();
   }
   function saveProfile(now) {
@@ -135,7 +137,7 @@
       bub.hidden = S.tab === 'tele';
       pan.hidden = !A.open || S.tab === 'tele';
     }
-    if (A.loaded) { checkAlerts(); paint(); if ((A.open || inTab()) && !A.proto && !A.booting) boot(); }
+    if (A.loaded) { checkAlerts(); paint(); if ((A.open || inTab()) && needBoot()) boot(); }
   }
   function toggle(on) {
     A.open = on == null ? !A.open : !!on;
@@ -144,7 +146,7 @@
     bub.classList.toggle('on', A.open);
     if (A.open) {
       A.unread = 0; paint();
-      if (A.loaded && !A.proto && !A.booting) boot();
+      if (A.loaded && needBoot()) boot();
       setTimeout(() => { const i = Q('#af-in'); if (i && !i.disabled && window.innerWidth > 720) i.focus(); scrollLog(); }, 30);
     } else paint();
   }
@@ -272,29 +274,41 @@
   }
 
   /* ================= primer contacto ================= */
+  const PICKER = 'Antes de hablar, elegí con qué protocolo me cargo. Lo podés cambiar después desde el menú.\n- **CONSTRUCTO**: burlón, con licencia dudosa. Te digo la verdad, pero con chiste.\n- **ANALISTA**: frío, analítico, pragmático y discretamente irónico.';
+  const isPicker = m => m && m.r === 'a' && (m.acts || []).some(a => a.type === 'proto') && m.t === PICKER;
+  const hasPicker = () => A.msgs.some(isPicker);
+  /* Deja un solo selector de protocolo (el último) en el historial. */
+  function dedupePickers() {
+    let last = -1; A.msgs.forEach((m, i) => { if (isPicker(m)) last = i; });
+    A.msgs = A.msgs.filter((m, i) => !isPicker(m) || i === last);
+  }
+  const bootKey = () => 'ncx-af-boot-' + A.uid;
+  function bootAge() { try { return Date.now() - (Number(localStorage.getItem(bootKey())) || 0); } catch (e) { return Infinity; } }
+  /* Arranca si nunca arrancó o pasaron 5 h, o si falta elegir protocolo y todavía no está la pregunta. */
+  const needBoot = () => !A.booting && (bootAge() >= BOOT_EVERY || (!A.proto && !hasPicker()));
   async function boot() {
+    if (A.booting) return;
     A.booting = true;
-    const lines = [
-      'AFICS // AUTONOMOUS FINANCIAL INTELLIGENCE · CLASSIFIED SYSTEM',
-      'Enlace con NETDIR://BOLSA.NC ........ OK',
-      'Usuario: ' + (X.S.me.name || X.S.me.id) + (isAdmin() ? ' [MANO NEGRA]' : ''),
-      'Licencia Netwatch .................. ' + pick(['EN TRÁMITE', 'VENCIDA (ignorada)', 'NO ENCONTRADA']),
-      'Núcleo de personalidad ............. SIN PROTOCOLO'
-    ];
-    const fast = reduced() || window.AFICS_FAST;
-    if (!A.msgs.some(m => m.r === 'boot')) {
+    if (bootAge() >= BOOT_EVERY) {
+      try { localStorage.setItem(bootKey(), String(Date.now())); } catch (e) { }
+      const lines = [
+        'AFICS // AUTONOMOUS FINANCIAL INTELLIGENCE · CLASSIFIED SYSTEM',
+        'Enlace con NETDIR://BOLSA.NC ........ OK',
+        'Usuario: ' + (X.S.me.name || X.S.me.id) + (isAdmin() ? ' [MANO NEGRA]' : ''),
+        'Licencia Netwatch .................. ' + pick(['EN TRÁMITE', 'VENCIDA (ignorada)', 'NO ENCONTRADA']),
+        'Núcleo de personalidad ............. ' + (A.proto ? 'PROTOCOLO ' + protoName(A.proto) : 'SIN PROTOCOLO')
+      ];
+      const fast = reduced() || window.AFICS_FAST;
+      A.msgs = A.msgs.filter(m => m.r !== 'boot');   // la secuencia vieja se va: la nueva queda al final
+      const at = A.msgs.length, ts = Date.now();
       for (let i = 1; i <= lines.length; i++) {
-        A.msgs = A.msgs.filter(m => m.r !== 'boot');
-        A.msgs.push({ r: 'boot', t: lines.slice(0, i).join('\n'), ts: Date.now() });
+        A.msgs.splice(at, 1, { r: 'boot', t: lines.slice(0, i).join('\n'), ts });
         paint();
-        if (!fast) await sleep(260);
+        if (!fast) await sleep(BOOT_STEP);
       }
+      saveMsgs();
     }
-    if (!A.proto) push({
-      r: 'a', ts: Date.now(),
-      t: 'Antes de hablar, elegí con qué protocolo me cargo. Lo podés cambiar después desde el menú.\n- **CONSTRUCTO**: burlón, con licencia dudosa. Te digo la verdad, pero con chiste.\n- **ANALISTA**: frío, analítico, pragmático y discretamente irónico.',
-      acts: [{ type: 'proto', label: 'Cargar CONSTRUCTO', p: 'constructo' }, { type: 'proto', label: 'Cargar ANALISTA', p: 'analista' }]
-    });
+    if (!A.proto && !hasPicker()) push({ r: 'a', ts: Date.now(), t: PICKER, acts: [{ type: 'proto', label: 'Cargar CONSTRUCTO', p: 'constructo' }, { type: 'proto', label: 'Cargar ANALISTA', p: 'analista' }] });
     A.booting = false;
   }
   function setProto(p) {
