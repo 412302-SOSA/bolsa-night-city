@@ -667,7 +667,7 @@
       APP_MAP,
       'REGLAS DEL JUEGO:\n' + rulesText()
     ];
-    if (mode === 'evento') parts.push('MODO EVENTO: la Mano Negra te cuenta qué pasó en la sesión de rol. Proponé UN evento con la acción evento y completá SIEMPRE sus cuatro campos: target (la corpo o bolsa afectada, con su id de DATOS), imp (proporcional a lo que pasó), titulo (un titular de noticiero de 6 a 12 palabras) y texto (dos o tres oraciones en la voz de Lola, la periodista de N54, irónica). En titulo y texto podés usar {corp}, {barrio}, {jefe} y {pct}, que el noticiero reemplaza; en tu propio mensaje no los uses. En tu mensaje explicá en una o dos frases por qué esa corpo y esa intensidad. Si no se entiende a qué corpo o bolsa afecta, preguntalo y no devuelvas acción.');
+    if (mode === 'evento') parts.push('MODO EVENTO: la Mano Negra te cuenta qué pasó en la sesión de rol. Proponé UN evento en el campo evento y completá SIEMPRE sus cuatro campos: target (la corpo o bolsa afectada, con su id de DATOS), imp (proporcional a lo que pasó: 1 leve, 2 fuerte, 3 brutal; negativo si la perjudica), titulo (un titular de noticiero de 6 a 12 palabras) y nota (dos o tres oraciones en la voz de Lola, la periodista de N54, irónica). En titulo y nota podés usar {corp}, {barrio}, {jefe} y {pct}, que el noticiero reemplaza; en tu propio mensaje no los uses. En tu mensaje explicá en una o dos frases por qué esa corpo y esa intensidad. Si no se entiende a qué corpo o bolsa afecta, preguntalo y no devuelvas acción.');
     if (mode === 'ganchos') parts.push('MODO GANCHOS: proponé 3 ganchos de aventura breves para la próxima sesión a partir de la semana del mercado, el noticiero, las deudas y las jugadas. Cada gancho en una línea con guion, con un fixer o contacto y una paga aproximada en Ed.');
     return parts.join('\n\n');
   }
@@ -711,8 +711,21 @@
     if (A.mem.length) ctx.memoria_de_charlas_anteriores = A.mem;
     return ctx;
   }
-  function schema(AI) {
+  function schema(AI, mode) {
     const Sc = AI.Schema;
+    /* En modo evento, un esquema propio con los cuatro campos obligatorios: con todo opcional, el modelo chico los saltea. */
+    if (mode === 'evento') return Sc.object({
+      properties: {
+        texto: Sc.string({ description: 'Tu mensaje para la Mano Negra: por qué esa corpo y esa intensidad.' }),
+        evento: Sc.object({ properties: {
+          target: Sc.string({ description: 'corp:<id> o ex:<ARA|MIL|AME|EXT>' }),
+          imp: Sc.integer({ description: 'De -3 a 3, sin 0. Negativo golpe, positivo empujón.' }),
+          titulo: Sc.string({ description: 'Titular de 6 a 12 palabras.' }),
+          nota: Sc.string({ description: 'Dos o tres oraciones en la voz de Lola.' })
+        } })
+      },
+      optionalProperties: ['evento']
+    });
     return Sc.object({
       properties: {
         texto: Sc.string(),
@@ -752,7 +765,7 @@
         const AI = await window.NCAI.load();
         const model = await window.NCAI.model({
           model: MODELS[i], systemInstruction: sys,
-          generationConfig: { responseMimeType: 'application/json', responseSchema: schema(AI), temperature: A.proto === 'constructo' ? 0.95 : 0.55, maxOutputTokens: 2048 }
+          generationConfig: { responseMimeType: 'application/json', responseSchema: schema(AI, mode), temperature: A.proto === 'constructo' ? 0.95 : 0.55, maxOutputTokens: 2048 }
         });
         const r = await withTimeout(model.generateContent({ contents }), 35000);
         A.modelI = i;
@@ -850,6 +863,7 @@
       spend();
       const r = await callModel(text, mode);
       A.thinking = false;
+      if (r && r.evento && typeof r.evento === 'object') r.acciones = [Object.assign({ tipo: 'evento', texto: r.evento.nota }, r.evento)].concat(r.acciones || []);
       const t = String((r && r.texto) || '').trim() || V('Me quedé en blanco. Pasa en las mejores familias de software.', 'Respuesta vacía.');
       say(t, applyActions(r && r.acciones, text), { src: 'ia' });
       A.mem.push({ w: M().week, p: text.slice(0, 90), r: t.slice(0, 140) }); A.mem = A.mem.slice(-MEM_MAX); saveProfile();
@@ -931,5 +945,5 @@
     send(q);
   }
 
-  window.AFICS = { init, afterRender, reset, tabHTML, _state: A, _ctx: () => buildContext(), _sys: m => systemPrompt(m), _alerts: () => alertKeys().map(k => k[0]) };
+  window.AFICS = { init, afterRender, reset, tabHTML, _state: A, _ctx: () => buildContext(), _sys: m => systemPrompt(m), _alerts: () => alertKeys().map(k => k[0]), _schema: (AI, m) => schema(AI, m) };
 })();
