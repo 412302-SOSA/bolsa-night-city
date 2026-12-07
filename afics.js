@@ -312,6 +312,13 @@
     A.booting = false;
   }
   function setProto(p) {
+    if (A.proto === p) {   // ya estaba cargado: no se recarga, lo dice a su manera
+      A.menu = false;
+      say(p === 'constructo'
+        ? pick(['Ya soy CONSTRUCTO, choomba. Cargarme dos veces no me hace el doble de gracioso.', 'Ese protocolo ya está corriendo. ¿Querés que me reinicie para sentirte productivo?', 'CONSTRUCTO ya en línea. Si buscabas a alguien más serio, el botón de al lado es ANALISTA.'])
+        : pick(['Protocolo ANALISTA ya activo. Sin cambios.', 'Ya opero en ANALISTA. Repetir la orden no mejora el rendimiento.', 'ANALISTA en curso. Selección redundante.']));
+      return;
+    }
     const first = !A.proto;
     A.proto = p; A.menu = false;
     saveProfile(true);
