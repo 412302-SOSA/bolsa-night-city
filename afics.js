@@ -667,7 +667,7 @@
       APP_MAP,
       'REGLAS DEL JUEGO:\n' + rulesText()
     ];
-    if (mode === 'evento') parts.push('MODO EVENTO: la Mano Negra te cuenta qué pasó en la sesión de rol. Proponé UN evento con la acción evento (a quién le pega, intensidad proporcional a lo que pasó, titular y texto en la voz de Lola) y explicá en el texto por qué esa intensidad. Si no se entiende a qué corpo o bolsa afecta, preguntalo y no devuelvas acción.');
+    if (mode === 'evento') parts.push('MODO EVENTO: la Mano Negra te cuenta qué pasó en la sesión de rol. Proponé UN evento con la acción evento y completá SIEMPRE sus cuatro campos: target (la corpo o bolsa afectada, con su id de DATOS), imp (proporcional a lo que pasó), titulo (un titular de noticiero de 6 a 12 palabras) y texto (dos o tres oraciones en la voz de Lola, la periodista de N54, irónica). En titulo y texto podés usar {corp}, {barrio}, {jefe} y {pct}, que el noticiero reemplaza; en tu propio mensaje no los uses. En tu mensaje explicá en una o dos frases por qué esa corpo y esa intensidad. Si no se entiende a qué corpo o bolsa afecta, preguntalo y no devuelvas acción.');
     if (mode === 'ganchos') parts.push('MODO GANCHOS: proponé 3 ganchos de aventura breves para la próxima sesión a partir de la semana del mercado, el noticiero, las deudas y las jugadas. Cada gancho en una línea con guion, con un fixer o contacto y una paga aproximada en Ed.');
     return parts.join('\n\n');
   }
@@ -816,7 +816,8 @@
     else if (kind === 'ex' && NCo().EX_IDS.includes(String(id).toUpperCase())) target = 'ex:' + String(id).toUpperCase();
     else { const k = findCorp(String(a.target || '')); if (k) target = 'corp:' + k; }
     let imp = Math.round(Number(a.imp)); if (!isFinite(imp) || !imp) imp = -2; imp = Math.max(-3, Math.min(3, imp));
-    return target ? { target, imp, title: String(a.titulo || '').slice(0, 120), text: String(a.texto || '').slice(0, 600) } : null;
+    const cut = (v, n) => { v = String(v || '').trim(); if (v.length <= n) return v; const c = v.slice(0, n); return c.slice(0, Math.max(c.lastIndexOf(' '), n - 20)).replace(/[,;:.\s]+$/, '') + '…'; };
+    return target ? { target, imp, title: cut(a.titulo, 120), text: cut(a.texto, 600) } : null;
   }
 
   /* ================= enviar ================= */
