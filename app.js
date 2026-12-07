@@ -13,7 +13,7 @@
   const cls = r => r > 0.00005 ? 'up' : r < -0.00005 ? 'down' : 'flat';
   const sign = v => (v > 0 ? '+' : v < 0 ? '−' : '±') + Math.abs(v);
   const parseNum = v => { const s = String(v == null ? '' : v).trim().replace(/\s/g, ''); if (!s) return NaN; return Number(s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : s); };
-  const TABS = [['mercado', 'Mercado'], ['noticiero', 'Noticiero'], ['cuenta', 'Mi cuenta'], ['historial', 'Historial'], ['ranking', 'Ranking'], ['mano-negra', 'Mano Negra']];
+  const TABS = [['mercado', 'Mercado'], ['noticiero', 'Noticiero'], ['cuenta', 'Mi cuenta'], ['historial', 'Historial'], ['ranking', 'Ranking'], ['afics', 'AFICS'], ['mano-negra', 'Mano Negra']];
   const IC = {
     mercado: '<path d="M4 19V5M4 19h16M7 15l4-5 3 3 5-7"/>',
     noticiero: '<rect x="3" y="5" width="18" height="12" rx="1.5"/><path d="M8 21h8M12 17v4M7 9h6M7 12h4"/>',
@@ -21,6 +21,7 @@
     historial: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     ranking: '<path d="M8 21h8M12 16v5M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4.5v1A3 3 0 0 0 7 10M17 6h2.5v1A3 3 0 0 1 17 10"/>',
     'mano-negra': '<path d="M8 12V5.5a1.5 1.5 0 0 1 3 0V11M11 10.5V4a1.5 1.5 0 0 1 3 0v6.5M14 10.5V5.5a1.5 1.5 0 0 1 3 0V12M17 9.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-7 7h-1a6 6 0 0 1-5-2.7L4 14.6a1.5 1.5 0 0 1 2.4-1.8L8 14.5"/>',
+    afics: '<path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/><path d="M12 6.5l5.5 10h-11z"/><circle cx="12" cy="12.6" r="1.2"/>',
     x: '<path d="M6 6l12 12M18 6L6 18"/>',
     salir: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4"/>',
     ojo: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
@@ -1048,7 +1049,7 @@
     else if (!S.market || NC.isLegacy(S.market)) h = viewInit();
     else {
       if (S.tab === 'mano-negra' && !S.me.owner) S.tab = 'mercado';
-      h = S.tab === 'tele' ? viewTele() : S.tab === 'noticiero' ? viewNoticiero() : S.tab === 'cuenta' ? viewCuenta() : S.tab === 'historial' ? viewHistorial() : S.tab === 'ranking' ? viewRanking() : S.tab === 'mano-negra' ? (S.asPlayer ? '<div class="gate"><h1 class="h1">Estás viendo como jugador</h1><div class="btns" style="justify-content:center"><button class="btn yel" data-act="as-player">Volver a la Mano Negra</button></div></div>' : viewMano()) : viewMercado();
+      h = S.tab === 'tele' ? viewTele() : S.tab === 'noticiero' ? viewNoticiero() : S.tab === 'cuenta' ? viewCuenta() : S.tab === 'historial' ? viewHistorial() : S.tab === 'ranking' ? viewRanking() : S.tab === 'afics' ? (window.AFICS ? AFICS.tabHTML() : '') : S.tab === 'mano-negra' ? (S.asPlayer ? '<div class="gate"><h1 class="h1">Estás viendo como jugador</h1><div class="btns" style="justify-content:center"><button class="btn yel" data-act="as-player">Volver a la Mano Negra</button></div></div>' : viewMano()) : viewMercado();
     }
     document.body.classList.toggle('tele', S.tab === 'tele' && !!S.market);
     main.innerHTML = h;
@@ -1056,6 +1057,7 @@
     if (S.tab === 'tele') teleRoll();
     renderSheet();
     mountCharts();
+    if (window.AFICS) AFICS.afterRender();
   }
 
   /* ================= acciones de la Mano Negra ================= */
@@ -1140,7 +1142,7 @@
   }
   function tablePanel() {
     const m = S.market, w = m.week + 1, plays = playsFor(w);
-    let h = '<section class="panel mn"><h2 class="h2">La mesa · semana ' + w + '</h2><p class="sub">Lo que pase en la partida y las jugadas de los jugadores se suman a la tirada.' +
+    let h = '<section class="panel mn" id="p-table"><h2 class="h2">La mesa · semana ' + w + '</h2><p class="sub">Lo que pase en la partida y las jugadas de los jugadores se suman a la tirada.' +
       (S.draft ? ' <b>Ya tenés un borrador:</b> para que cuente lo que cambies acá, tocá «Volver a tirar».' : '') + '</p>';
     const open = m.cfg.plays !== false;
     h += '<div class="ph"><h3 class="h3">Jugadas de los jugadores</h3><button class="btn sm' + (open ? '' : ' yel') + '" data-act="plays-toggle">' + (open ? 'Cerrar jugadas' : 'Abrir jugadas') + '</button></div>' + (open ? '' : '<p class="hint">Las jugadas están cerradas: los jugadores no pueden mandar nuevas.</p>');
@@ -1175,7 +1177,7 @@
   function loanPanel(a) {
     const m = S.market, L = NC.loanCfg(m), debt = Number(a.loan) || 0, room = NC.loanRoom(a, m);
     if (!L.on && !debt) return '';
-    let h = '<div class="panel"><h2 class="h3" style="margin-top:0">Préstamo del fixer</h2>';
+    let h = '<div class="panel" id="p-loan"><h2 class="h3" style="margin-top:0">Préstamo del fixer</h2>';
     h += L.on ? '<p class="sub">Un fixer de Heywood te presta hasta el ' + Math.round(L.max * 100) + ' % de lo que vale tu cuenta. Cobra ' + String(NC.round2(L.rate * 100)).replace('.', ',') + ' % por semana. Si la deuda pasa del ' + Math.round(L.call * 100) + ' % de lo que vale tu cuenta, manda a los cobradores: venden lo tuyo y se quedan con un ' + Math.round(L.fee * 100) + ' % de comisión.</p>'
       : '<p class="sub">La Mano Negra cerró los préstamos: no podés pedir más, pero tu deuda sigue cobrando ' + String(NC.round2(L.rate * 100)).replace('.', ',') + ' % por semana hasta que la devuelvas.</p>';
     h += '<div class="kpis sm"><div class="kpi"><small>Deuda</small><b class="num' + (debt ? ' down' : '') + '">' + esc(NC.money(debt)) + '</b></div>' + (L.on ? '<div class="kpi"><small>Te presta hasta</small><b class="num">' + esc(NC.money(room)) + '</b></div>' : '') + '</div>';
@@ -1185,7 +1187,7 @@
   }
   function ordersPanel(a) {
     const m = S.market, os = a.orders || [];
-    let h = '<div class="panel"><h2 class="h3" style="margin-top:0">Órdenes automáticas</h2>';
+    let h = '<div class="panel" id="p-orders"><h2 class="h3" style="margin-top:0">Órdenes automáticas</h2>';
     if (!os.length) return h + '<p class="sub">No tenés órdenes. Las cargás desde la ficha de cada corpo, en el Mercado: se ejecutan solas cuando la Mano Negra publica la semana.</p></div>';
     h += '<ul class="plays">' + os.map((o, i) => { const c = m.corps[o.id]; return '<li><div><b>' + esc(c ? c.short : o.id) + '</b> · ' + esc(NC.ORDER_T[o.type] + ' ' + NC.money(o.px)) + ' · ' + NC.num0(o.q) + ' títulos<br><small class="sub">Hoy cotiza a ' + esc(c ? NC.money(c.price) : '—') + '</small></div><div class="btns"><button class="btn sm ghost" data-act="order-del" data-id="' + i + '">Cancelar</button></div></li>'; }).join('') + '</ul>';
     return h + '<p class="hint">Se ejecutan a precio de mercado al cierre de la semana, si se cumple la condición y te alcanza.</p></div>';
@@ -1194,7 +1196,7 @@
   /* ---- jugada del jugador, desde «Mi cuenta» ---- */
   function playPanel(id, a) {
     const m = S.market, w = m.week + 1, p = a.play && a.play.w === w ? a.play : null;
-    let h = '<div class="panel"><h2 class="h3" style="margin-top:0">Tu jugada para la semana ' + w + '</h2>';
+    let h = '<div class="panel" id="p-play"><h2 class="h3" style="margin-top:0">Tu jugada para la semana ' + w + '</h2>';
     if (a.intel && a.intel.w === w && a.intel.text) h += '<p class="intel">' + esc(a.intel.text) + '</p>';
     if (p && NC.PLAYS[p.kind]) {
       const r = NC.playResult(p, m), K = NC.PLAYS[p.kind];
@@ -1247,7 +1249,7 @@
     if (o.wipe) {
       step('Borrando semanas y noticieros…');
       const del = [];
-      for (const coll of ['weeks', 'gm']) { const q = await S.db.collection(coll).get(); for (const dd of q.docs) del.push({ op: 'delete', path: coll + '/' + dd.id }); }
+      for (const coll of ['weeks', 'gm']) { const q = await S.db.collection(coll).get(); for (const dd of q.docs) if (!isAficsDoc(coll + '/' + dd.id)) del.push({ op: 'delete', path: coll + '/' + dd.id }); }
       if (del.length) await writeOps(del, prog('Borrando semanas y noticieros'));
       S.draft = null; S.draftDirty = false;
     }
@@ -1564,6 +1566,8 @@
 
   /* ================= respaldo ================= */
   const COLLS = ['market', 'weeks', 'gm', 'accounts'];
+  /* gm/afics_<usuario>: perfil de AFICS (protocolo y memoria). Reiniciar o restaurar no lo borra. */
+  const isAficsDoc = p => /^gm\/afics_/.test(p);
   const COLL_NAMES = { market: 'el mercado', weeks: 'las semanas', gm: 'los ganchos', accounts: 'las cuentas' };
   async function readAll() {
     const docs = {};
@@ -1598,7 +1602,7 @@
       try {
         clearTimeout(draftT);
         const cur = await readAll();
-        const ops = Object.keys(cur).filter(p => !paths.includes(p)).map(p => ({ op: 'delete', path: p }))
+        const ops = Object.keys(cur).filter(p => !paths.includes(p) && !isAficsDoc(p)).map(p => ({ op: 'delete', path: p }))
           .concat(paths.map(p => ({ op: 'set', path: p, data: docs[p] })));
         step('Escribiendo ' + ops.length + ' documentos…');
         await writeOps(ops, prog('Escribiendo'));
@@ -2003,6 +2007,53 @@
   S.tab = location.hash === '#tele' || TABS.some(t => t[0] === location.hash.slice(1)) ? location.hash.slice(1) : 'mercado';
   document.addEventListener('visibilitychange', () => { if (!document.hidden && S.tab === 'noticiero') setUnseen(0); });
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => { });
+
+  /* ================= puente con AFICS (afics.js) ================= */
+  /* Lleva a una pestaña (y a una sección de la Mano Negra) y marca el panel pedido. */
+  function goTo(tab, anchor, sub) {
+    return new Promise(res => {
+      if (sub) S.adminTab = sub;
+      S.sheet = null;
+      const after = () => setTimeout(() => {
+        const e = anchor && document.getElementById(anchor);
+        if (e) {
+          e.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+          e.classList.add('af-hl'); setTimeout(() => e.classList.remove('af-hl'), 2400);
+        }
+        res();
+      }, 60);
+      if (location.hash !== '#' + tab) { window.addEventListener('hashchange', after, { once: true }); location.hash = '#' + tab; }
+      else { render(); after(); }
+    });
+  }
+  const setVal = (id, v) => { const e = document.getElementById(id); if (e && v != null && v !== '') e.value = String(v); };
+  /* Completa el formulario de la jugada con lo que calculó AFICS. El 1d10 lo carga el jugador. */
+  async function aficsFillPlay(p) {
+    S.plKind = NC.PLAYS[p.kind] ? p.kind : 'mover';
+    await goTo('cuenta', 'p-play');
+    if (!$('#f-play')) { toast('No hay formulario de jugada disponible ahora.'); return; }
+    setVal('pl-skill', p.skill); setVal('pl-tg', p.target);
+    if (p.dir) { const r = document.querySelector('input[name=pl-dir][value="' + p.dir + '"]'); if (r) r.checked = true; }
+    setVal('pl-stat', p.stat); setVal('pl-lvl', p.lvl); setVal('pl-luck', p.luck);
+    const d = $('#pl-d10'); if (d) d.focus({ preventScroll: true });
+    toast('AFICS completó la jugada. Falta tu 1d10: tiralo en la mesa y cargalo.');
+  }
+  /* Completa el formulario de eventos de la mesa. No lo agrega: lo revisa la Mano Negra. */
+  async function aficsFillEvent(e) {
+    await goTo('mano-negra', 'f-evt', 'semana');
+    if (!$('#f-evt')) { toast('No encontré el formulario de eventos.'); return; }
+    setVal('ev-tg', e.target); setVal('ev-imp', e.imp); setVal('ev-t', e.title); setVal('ev-x', e.text);
+    const t = $('#ev-t'); if (t) t.focus({ preventScroll: true });
+    toast('AFICS completó el evento. Revisalo y tocá «Agregar evento».');
+  }
+  function aficsRules() {
+    const t = document.createElement('textarea');
+    t.innerHTML = rulesPanel().replace(/<\/(p|h2|h3)>/g, '\n').replace(/<[^>]+>/g, '');
+    return t.value.replace(/\n{2,}/g, '\n').trim();
+  }
+  window.NCX = { S, NC, render, toast, notify, isAdmin, myAccId, accName, vhOf, weekChange, lastSum, playsFor, marketText, rollText, dset, go: goTo, fillPlay: aficsFillPlay, fillEvent: aficsFillEvent, rulesText: aficsRules };
+  if (window.AFICS) AFICS.init(window.NCX);
+
   render();
   connect();
   teleTick();

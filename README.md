@@ -29,6 +29,22 @@ Dividendos cada 13 semanas, órdenes automáticas (comprar si baja, vender si ca
 - **Noticiero en voz alta:** botón «Escuchar el noticiero». Usa la voz que trae el celular.
 - **Modo tele:** botón «Modo tele» en el Mercado (o `#tele` al final de la dirección): índices, cotizaciones, el noticiero rotando y una cinta abajo. La pantalla no se apaga mientras está abierto.
 
+## AFICS, el asistente
+
+AFICS (*Autonomous Financial Intelligence · Classified System*) está en la burbuja de abajo a la derecha y en su pestaña. La primera vez que lo abrís elegís el protocolo: **CONSTRUCTO** (burlón, con licencia dudosa) o **ANALISTA** (frío, analítico, discretamente irónico). Se cambia desde su menú.
+
+- **Para todos:** guía de la app con botones «Llevame ahí», recorrido inicial, lectura de la cuenta, por qué se movió una corpo, calculadora de tiradas (probabilidad exacta de cada resultado con la misma cuenta que usa el juego) que después completa el formulario de la jugada, y avisos: deuda cerca de los cobradores, cobradores, dividendos, órdenes ejecutadas o canceladas, quiebras, salidas a bolsa, jugada aprobada o rechazada, dato de tu fuente.
+- **Para la Mano Negra:** resumen de la mesa, «De la partida al juego» (le contás qué pasó en la sesión y propone el evento con intensidad, titular y texto, listo para revisar y agregar), ganchos de aventura y preguntas sobre reglas y ajustes.
+- **Ambiente:** si tu hackeo de la semana sale pifia, Netwatch le interviene la línea a AFICS hasta la semana siguiente. Cada tanto pasa un mensaje patrocinado de alguna corpo (es un chiste: nunca cambia números ni consejos).
+
+**Cómo piensa.** Los botones y todos los números (saldo, deuda, probabilidades, fechas) los calcula la app y son exactos. El texto libre va a Gemini por Firebase AI Logic, en el nivel gratis de la API de Gemini Developer (el proyecto sigue en el plan Spark, sin facturación). A Gemini le llega solo lo que ese usuario puede ver: a un jugador nunca le manda la mesa, las jugadas de otros ni las tiradas.
+
+**Límites.** El cupo gratis de Gemini es por proyecto, lo comparten todos, y se renueva a la medianoche del Pacífico (5 o 4 de la mañana en Argentina). AFICS deja 6 segundos entre preguntas y pone un tope de 40 por día a cada jugador (80 a la Mano Negra). Si se agota el cupo o falla la conexión, pasa a **señal débil**: sigue con los botones y las respuestas exactas, sin charla. En el nivel gratis, Google puede usar lo que se le pregunta para mejorar sus productos: no le cuentes cosas privadas.
+
+**App Check.** Firebase aplica la Verificación de aplicaciones a AI Logic a partir del **21 de enero de 2027**. Antes de esa fecha: registrá la app en *App Check* con **reCAPTCHA v3** (la clave secreta va en la consola) y pegá la clave de sitio en `RECAPTCHA_SITE_KEY`, en `backend.js`. Si no, desde ese día AFICS queda en señal débil.
+
+**Dónde guarda.** El protocolo, el cupo del día y un resumen de las últimas charlas, en `gm/afics_<usuario>` (reiniciar el mercado o restaurar un respaldo no lo borra). El historial del chat queda en cada dispositivo. «Borrar memoria» limpia las dos cosas. En `?demo` responde con textos de prueba para no gastar cupo; con `?demo&ia` usa Gemini de verdad.
+
 ## Usuarios: `usuarios.txt`
 
 Cada línea es `usuario:contraseña:rol`, con rol `mano` (la Mano Negra, admin) o `jugador`. Las líneas con `#` se ignoran.
@@ -54,6 +70,7 @@ En Firestore, en el proyecto de Firebase `bolsa-night-city` (plan Spark, gratis,
 | `market/state` | Índices, precios, historial y ajustes del mercado |
 | `weeks/wNNNN` | Noticiero publicado de cada semana |
 | `gm/draft`, `gm/wNNNN` | Borrador de la semana y ganchos (solo los ve la Mano Negra en la app) |
+| `gm/afics_<usuario>` | Protocolo, cupo del día y memoria corta de AFICS |
 | `accounts/<usuario>` | Ed, títulos y movimientos de cada jugador |
 
 Cada navegador abre una sesión anónima de Firebase y las reglas (`firestore.rules`, publicadas en la consola) solo dejan leer y escribir esas cuatro colecciones con sesión. Toda la lógica corre en el navegador.
@@ -78,6 +95,7 @@ Para correrla en tu compu: `python3 -m http.server 8000` en esta carpeta y abrí
 - `engine.js`: motor del mercado (1d60, fases, corpos, Trauma Team).
 - `noticias.js`: noticiero de N54.
 - `app.js`: interfaz, login contra `usuarios.txt`, panel de la Mano Negra y respaldos.
-- `backend.js`: conexión con Firebase (config web, sesión anónima y adaptador de Firestore).
+- `afics.js`: AFICS, el asistente.
+- `backend.js`: conexión con Firebase (config web, sesión anónima, adaptador de Firestore, Gemini por AI Logic y el lugar para la clave de App Check).
 - `firestore.rules`: copia de las reglas publicadas en Firebase.
 - `sw.js`, `manifest.webmanifest` e `icons/`: lo que hace falta para instalarla en el celular.

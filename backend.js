@@ -14,6 +14,10 @@
     appId: '1:284951100198:web:d35923b6bb8002f56cdfe7'
   };
   const SDK = 'https://www.gstatic.com/firebasejs/13.4.0/';
+  /* Verificación de aplicaciones (App Check) con reCAPTCHA v3. Vacío = apagada.
+     Firebase la vuelve obligatoria para AI Logic el 21 de enero de 2027: antes de esa fecha, registrá la app
+     en App Check con reCAPTCHA v3 (la clave secreta va en la consola) y pegá acá la clave de sitio (es pública). */
+  const RECAPTCHA_SITE_KEY = '';
 
   /* Firestore no acepta arrays dentro de arrays (por ejemplo vh: [[semana, valor], ...]).
      Se guardan envueltos en un mapa y se desenvuelven al leer. */
@@ -111,6 +115,10 @@
       import(SDK + 'firebase-app.js'), import(SDK + 'firebase-auth.js'), import(SDK + 'firebase-firestore.js')
     ]);
     const app = A.initializeApp(FIREBASE_CONFIG);
+    if (RECAPTCHA_SITE_KEY) {
+      try { const AC = await import(SDK + 'firebase-app-check.js'); AC.initializeAppCheck(app, { provider: new AC.ReCaptchaV3Provider(RECAPTCHA_SITE_KEY), isTokenAutoRefreshEnabled: true }); }
+      catch (e) { console.warn('[bolsa] No arrancó App Check', e); }
+    }
     const auth = Au.getAuth(app);
     const fs = Fi.initializeFirestore(app, { ignoreUndefinedProperties: true });
     let ok, ko;
@@ -119,7 +127,20 @@
       if (u) ok(u);
       else Au.signInAnonymously(auth).catch(e => { ko(e); console.error('[bolsa] No se pudo abrir la sesión anónima de Firebase', e); });
     }, e => ko(e));
-    return { kind: 'firebase', db: makeAdapter(Fi, fs), ready, projectId: FIREBASE_CONFIG.projectId };
+    return { kind: 'firebase', db: makeAdapter(Fi, fs), ready, app, projectId: FIREBASE_CONFIG.projectId };
   })();
   root.NCBackend.catch(e => console.error('[bolsa] No cargó Firebase', e));
+
+  /* Gemini por Firebase AI Logic (nivel gratis de la API de Gemini Developer). Se carga recién cuando AFICS lo usa. */
+  let aiMod = null, aiInst = null;
+  root.NCAI = {
+    load: () => aiMod || (aiMod = import(SDK + 'firebase-ai.js').catch(e => { aiMod = null; throw e; })),
+    async model(opts) {
+      const be = await root.NCBackend;
+      if (!be || be.kind !== 'firebase') throw Object.assign(new Error('Sin Firebase (modo demo).'), { code: 'demo' });
+      const AI = await root.NCAI.load();
+      if (!aiInst) aiInst = AI.getAI(be.app, { backend: new AI.GoogleAIBackend() });
+      return AI.getGenerativeModel(aiInst, opts);
+    }
+  };
 })(typeof window !== 'undefined' ? window : globalThis);

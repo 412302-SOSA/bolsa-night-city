@@ -1,8 +1,8 @@
 /* Bolsa de Night City: guarda la app en el celular para que abra rápido.
    Siempre intenta traer la versión nueva de la red; si no hay señal, usa la guardada.
    Los datos de la bolsa (Firebase) no pasan por acá: necesitan conexión. */
-const CACHE = 'bolsa-nc-v1';
-const SHELL = ['./', 'index.html', 'app.js', 'engine.js', 'noticias.js', 'backend.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
+const CACHE = 'bolsa-nc-v2';
+const SHELL = ['./', 'index.html', 'app.js', 'engine.js', 'noticias.js', 'backend.js', 'afics.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
