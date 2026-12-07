@@ -11,3 +11,4 @@ Mano Negra:123456:mano
 Miguel Gutierrez:123456:jugador
 Dr Mongana Kobikisa:123456:jugador
 Liam:123456:jugador
+Frisson:123456:jugador 
